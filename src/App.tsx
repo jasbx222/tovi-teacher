@@ -1,12 +1,23 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from "react-router"
+import { AnimatePresence, motion } from "framer-motion"
+import {
+  IconAlertTriangle, IconArrowDown, IconArrowRight, IconArrowUp, IconBolt, IconCalendarPlus, IconChalkboard, IconCheck, IconChevronDown,
+  IconClipboardCheck, IconClockHour4, IconCreditCard, IconDeviceFloppy, IconDownload, IconExternalLink, IconHourglass, IconLock, IconMessages,
+  IconMovie, IconNotes, IconPackage, IconPlus, IconPresentation, IconQuestionMark, IconSchool, IconTicket, IconTrash, IconUserPlus, IconUsersGroup, IconVideo, IconX,
+} from "@tabler/icons-react"
 import { api, download, setToken, type SessionUser } from "../shared/src/api"
+import { Sprout } from "../shared/src/art"
+import { ChoiceChips, DateTimeField, FormSection, Fields, PermissionPicker, Segmented, Select, TextArea, TextField } from "../shared/src/form"
 import { useI18n } from "../shared/src/i18n"
 import { Meeting } from "../shared/src/meeting"
 import { teacherPermissions } from "../shared/src/permissions"
 import { Resource } from "../shared/src/resource"
-import { LoginCard, Shell, type NavItem } from "../shared/src/shell"
-import { Area, Callout, CourseCards, Field, Mast, MetricBand, PermissionPicker, SelectField, StatusText } from "../shared/src/ui"
+import { Boot, LoginCard, Shell, type NavItem } from "../shared/src/shell"
+import {
+  ActionMenu, Alert, Avatar, Badge, Button, ButtonLink, Card, CardHead, CardSkeleton, ConfirmDialog, CoverTiles, Dialog, EmptyState, ErrorState,
+  IconButton, Meter, PageHeader, Skeleton, StatCard, StatusBadge, celebrate, enumText, formatDate, useAction, useToast,
+} from "../shared/src/ui"
 
 const nav: (NavItem & { permission?: string })[] = [
   { to: "/", ar: "الرئيسية", en: "Home", group: "الاستوديو|Studio" },
@@ -24,6 +35,7 @@ const nav: (NavItem & { permission?: string })[] = [
 ]
 
 type Row = Record<string, string>
+const list = <T,>(data: T[] | { items?: T[] }) => (Array.isArray(data) ? data : data.items ?? [])
 
 export default function App() {
   return <Routes><Route path="/login" element={<Login />} /><Route path="/*" element={<Frame />} /></Routes>
@@ -31,205 +43,305 @@ export default function App() {
 
 function Login() {
   const navigate = useNavigate()
-  const { lang } = useI18n()
-  return <LoginCard title={lang === "ar" ? "لوحة المعلم والمساعد" : "Teacher and assistant"} onSubmit={async (phone, password) => {
+  const { tr } = useI18n()
+  return <LoginCard title={tr("لوحة المعلم والمساعد", "Teacher and assistant")} onSubmit={async (phone, password) => {
     const result = await api<{ token: string }>("/api/auth/teacher/login", { method: "POST", body: JSON.stringify({ phone, password }) })
     setToken(result.token)
     navigate("/")
   }} />
 }
 
+function Screen({ lede, actions, children, title }: { lede?: ReactNode; actions?: ReactNode; children: ReactNode; title?: string }) {
+  return <div className="page"><PageHeader title={title} lede={lede} actions={actions} />{children}</div>
+}
+
 function Frame() {
   const [me, setMe] = useState<SessionUser | null>(null)
   const navigate = useNavigate()
-  const { lang } = useI18n()
+  const { tr } = useI18n()
   useEffect(() => { api<SessionUser>("/api/auth/me").then(setMe).catch(() => navigate("/login")) }, [navigate])
-  if (!me) return <div className="boot" role="status" aria-label={lang === "ar" ? "جار التحميل" : "Loading"}><div className="skel" /><div className="skel" /><div className="skel short" /></div>
+  if (!me) return <Boot />
   const items = nav.filter((item) => !item.permission || me.permissions.includes(item.permission))
   return (
-    <Shell title={lang === "ar" ? "المعلم" : "Teacher"} items={items}>
+    <Shell title={tr("المعلم", "Teacher")} items={items} user={me}>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home me={me} items={items} />} />
         <Route path="/courses" element={<Courses />} />
         <Route path="/courses/:id" element={<CourseDesk />} />
         <Route path="/summaries" element={<Summaries />} />
         <Route path="/exams" element={<Exams />} />
         <Route path="/exams/:id" element={<ExamDesk />} />
         <Route path="/groups" element={<Groups />} />
-        <Route path="/students" element={<Resource path="/api/teacher/students" title={lang === "ar" ? "الطلاب" : "Students"} columns={[{ key: "firstName", label: lang === "ar" ? "الاسم" : "Name" }, { key: "phone", label: lang === "ar" ? "الهاتف" : "Phone" }]} />} />
+        <Route path="/students" element={<Screen lede={tr("الطلاب المرتبطون بدوراتك.", "Students linked to your courses.")}>
+          <Resource path="/api/teacher/students" title={tr("الطلاب", "Students")} columns={[
+            { key: "firstName", label: tr("الاسم", "Name"), render: (row) => <span className="cell-main"><Avatar name={String(row.firstName ?? "?")} />{String(row.firstName ?? "—")}</span> },
+            { key: "phone", label: tr("الهاتف", "Phone"), render: (row) => <span dir="ltr" className="num">{String(row.phone ?? "—")}</span> },
+          ]} />
+        </Screen>} />
         <Route path="/assistants" element={<Staff />} />
         <Route path="/classrooms" element={<Classrooms />} />
         <Route path="/sessions" element={<Sessions />} />
         <Route path="/meetings/:id" element={<MeetingRoom />} />
         <Route path="/plans" element={<Plans me={me} />} />
         <Route path="/chat" element={<Chat />} />
-        <Route path="/profile" element={<Profile />} />
+        <Route path="/profile" element={<Profile me={me} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Shell>
   )
 }
 
-function Home() {
-  const { lang } = useI18n()
+/* ---------------- Home ---------------- */
+
+function Home({ me, items }: { me: SessionUser; items: NavItem[] }) {
+  const { tr, locale } = useI18n()
   const [data, setData] = useState<{ codeBalance: number; monthlyStudents: number; hourHours: number; subscriptionEndsAt?: string | null } | null>(null)
   const [courses, setCourses] = useState<Row[]>([])
   const [error, setError] = useState("")
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
+    setError("")
     api<NonNullable<typeof data>>("/api/teacher/home").then(setData).catch((reason) => setError(reason.message))
     api<{ items: Row[] }>("/api/teacher/courses").then((page) => setCourses(page.items ?? [])).catch(() => setCourses([]))
-  }, [])
-  if (error) return <Callout tone="bad">{error}</Callout>
-  if (!data) return <div className="panel"><div className="skel" /><div className="skel" style={{ marginTop: 12, width: "46%" }} /></div>
+  }, [attempt])
+  const can = (to: string) => items.some((item) => item.to === to)
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? tr("صباح الخير", "Good morning") : hour < 18 ? tr("نهارك سعيد", "Good afternoon") : tr("مساء الخير", "Good evening")
+  const ends = data?.subscriptionEndsAt ? new Date(data.subscriptionEndsAt) : null
+  const daysLeft = ends ? Math.ceil((ends.getTime() - Date.now()) / 86400000) : null
   return (
     <div className="page">
-      <Mast kicker={lang === "ar" ? "استوديو المعلم" : "Teacher studio"} title={lang === "ar" ? "رصيدك وطلاب هذا الشهر" : "Your balance and this month's students"} lede={lang === "ar" ? "هذه الأرقام من حسابك على الخادم." : "These numbers come from your account on the server."} />
-      <MetricBand items={[
-        { label: lang === "ar" ? "رصيد الأكواد" : "Code balance", value: data.codeBalance, lead: true },
-        { label: lang === "ar" ? "طلاب هذا الشهر" : "Students this month", value: data.monthlyStudents },
-        { label: lang === "ar" ? "ساعات الحصة المتبقية" : "Remaining hours", value: data.hourHours },
-        { label: lang === "ar" ? "نهاية الاشتراك" : "Subscription end", value: data.subscriptionEndsAt ? new Date(data.subscriptionEndsAt).toLocaleDateString(lang === "ar" ? "ar-IQ" : "en") : "—" },
-      ]} />
+      <section className="hero" style={{ marginTop: 16 }}>
+        <div>
+          <p className="hero-date">{new Date().toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</p>
+          <h1>{greeting}{tr("، ", ", ")}{me.name}</h1>
+          <p>{tr("هذا استوديوك. ابنِ دوراتك، ووزّع أكوادك، وابدأ حصصك المباشرة من هنا.", "This is your studio. Build courses, hand out codes, and start live classes from here.")}</p>
+          <div className="hero-actions">
+            {can("/courses") ? <ButtonLink to="/courses" variant="secondary" className="on-hero" icon={IconPresentation}>{tr("دوراتي", "My courses")}</ButtonLink> : null}
+            {can("/sessions") ? <ButtonLink to="/sessions" className="on-hero-ghost" icon={IconCalendarPlus}>{tr("جدولة حصة", "Schedule a class")}</ButtonLink> : null}
+          </div>
+        </div>
+        <Sprout className="hero-art" mood="wave" />
+      </section>
+
+      {error ? <Card><ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} /></Card> : !data ? <CardSkeleton count={4} /> : (
+        <div className="stats">
+          <StatCard hero label={tr("رصيد الأكواد", "Code balance")} value={data.codeBalance} icon={IconTicket} tone="green" hint={tr("أكواد يمكنك توليدها", "Codes you can still generate")} />
+          <StatCard label={tr("طلاب هذا الشهر", "Students this month")} value={data.monthlyStudents} icon={IconSchool} tone="yellow" />
+          <StatCard label={tr("ساعات الحصة المتبقية", "Remaining hours")} value={data.hourHours} icon={IconHourglass} tone="sky" />
+          <StatCard label={tr("نهاية الاشتراك", "Subscription end")} value={ends ? formatDate(data.subscriptionEndsAt, locale) : "—"} icon={IconCreditCard} tone="purple"
+            hint={daysLeft == null ? undefined : daysLeft >= 0 ? tr(`بعد ${daysLeft} يوماً`, `In ${daysLeft} days`) : tr("منتهٍ", "Ended")} />
+        </div>
+      )}
+
       {courses.length > 0 ? (
         <section className="stack">
-          <Mast title={lang === "ar" ? "الدورات" : "Courses"} />
-          <CourseCards rows={courses.map((row) => ({ id: row.id, title: row.title }))} href={(id) => `/courses/${id}`} empty="" />
+          <div className="row"><h2 style={{ fontSize: "var(--fs-xl)" }}>{tr("الدورات", "Courses")}</h2><span className="spacer" />{can("/courses") ? <ButtonLink to="/courses" variant="ghost" size="sm" iconEnd={IconArrowRight}>{tr("كل الدورات", "All courses")}</ButtonLink> : null}</div>
+          <CoverTiles rows={courses.slice(0, 8).map((row) => ({ id: row.id, title: row.title }))} href={(id) => `/courses/${id}`} emptyTitle="" />
         </section>
       ) : null}
     </div>
   )
 }
 
+/* ---------------- Courses ---------------- */
+
 function Courses() {
-  const { lang } = useI18n()
+  const { tr } = useI18n()
   const [title, setTitle] = useState("")
+  const [open, setOpen] = useState(false)
   const [error, setError] = useState("")
   const [tick, setTick] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  const create = <Button variant="primary" icon={IconPlus} onClick={() => { setError(""); setOpen(true) }}>{tr("دورة جديدة", "New course")}</Button>
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "الدورات" : "Courses"} lede={lang === "ar" ? "أنشئ الدورة ثم افتحها لترتيب الفصول والدروس." : "Create a course, then open it to arrange chapters and lessons."} />
-      <form className="composer inline" onSubmit={async (event) => {
-        event.preventDefault()
-        setError("")
-        try { await api("/api/teacher/courses", { method: "POST", body: JSON.stringify({ title }) }); setTitle(""); setTick((value) => value + 1) }
-        catch (reason) { setError(reason instanceof Error ? reason.message : "") }
-      }}>
-        <Field label={lang === "ar" ? "عنوان الدورة" : "Course title"} value={title} onChange={(e) => setTitle(e.target.value)} />
-        <button className="btn" type="submit">{lang === "ar" ? "إنشاء" : "Create"}</button>
-      </form>
-      {error ? <Callout tone="bad">{error}</Callout> : null}
-      <CourseList tick={tick} />
-    </div>
+    <Screen lede={tr("أنشئ الدورة ثم افتحها لترتيب الفصول والدروس.", "Create a course, then open it to arrange chapters and lessons.")} actions={create}>
+      <CourseList tick={tick} action={create} />
+      <Dialog open={open} onClose={() => setOpen(false)} title={tr("دورة جديدة", "New course")} sub={tr("ابدأ بالعنوان، والمحتوى يُضاف داخل الدورة.", "Start with a title. Content is added inside the course.")} icon={IconPresentation} tone="green" busy={busy}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          setError("")
+          setBusy(true)
+          try {
+            await api("/api/teacher/courses", { method: "POST", body: JSON.stringify({ title }) })
+            setTitle(""); setTick((value) => value + 1); setOpen(false)
+            toast.success(tr("أُنشئت الدورة", "Course created")); celebrate()
+          } catch (reason) { setError(reason instanceof Error ? reason.message : "") } finally { setBusy(false) }
+        }}
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={busy}>{tr("إنشاء", "Create")}</Button></>}>
+        <div className="form">
+          {error ? <Alert tone="bad">{error}</Alert> : null}
+          <TextField label={tr("عنوان الدورة", "Course title")} value={title} onChange={(event) => setTitle(event.target.value)} />
+        </div>
+      </Dialog>
+    </Screen>
   )
 }
 
-function CourseList({ tick = 0 }: { tick?: number }) {
-  const { lang } = useI18n()
-  const [rows, setRows] = useState<Row[]>([])
+function CourseList({ tick = 0, action }: { tick?: number; action?: ReactNode }) {
+  const { tr } = useI18n()
+  const [rows, setRows] = useState<Row[] | null>(null)
   useEffect(() => { api<{ items: Row[] }>("/api/teacher/courses").then((page) => setRows(page.items ?? [])).catch(() => setRows([])) }, [tick])
-  return <CourseCards rows={rows.map((row) => ({ id: row.id, title: row.title }))} href={(id) => `/courses/${id}`} empty={lang === "ar" ? "لا توجد دورات بعد" : "No courses yet"} />
+  if (rows === null) return <div className="tiles">{Array.from({ length: 4 }).map((_, i) => <Card key={i} pad><Skeleton lines={2} block /></Card>)}</div>
+  return <CoverTiles rows={rows.map((row) => ({ id: row.id, title: row.title }))} href={(id) => `/courses/${id}`} emptyTitle={tr("لا توجد دورات بعد", "No courses yet")} emptyHint={tr("دورتك الأولى تبدأ بعنوان.", "Your first course starts with a title.")} emptyAction={action} />
 }
 
 function CourseDesk() {
   const { id = "" } = useParams()
-  const { lang } = useI18n()
-  const [chapters, setChapters] = useState<Row[]>([])
+  const { tr } = useI18n()
+  const [chapters, setChapters] = useState<Row[] | null>(null)
   const [title, setTitle] = useState("")
   const [count, setCount] = useState(1)
-  const [message, setMessage] = useState("")
+  const [remaining, setRemaining] = useState<number | null>(null)
   const [askFormat, setAskFormat] = useState(false)
+  const [openChapter, setOpenChapter] = useState<string | null>(null)
+  const toast = useToast()
+  const add = useAction()
+  const codes = useAction()
   async function load() { setChapters(await api(`/api/teacher/courses/${id}/chapters`)) }
-  useEffect(() => { void load() }, [id])
+  useEffect(() => { load().catch(() => setChapters([])) }, [id])
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "محتوى الدورة" : "Course studio"} lede={lang === "ar" ? "الفصول والدروس في الاستوديو، وتوزيع الأكواد في الجانب." : "Chapters and lessons stay in the studio. Codes sit beside them."} />
-      <div className="split">
+    <Screen title={tr("محتوى الدورة", "Course studio")} lede={tr("الفصول والدروس في الاستوديو، وتوزيع الأكواد في الجانب.", "Chapters and lessons stay in the studio. Codes sit beside them.")}
+      actions={<ButtonLink to="/courses" variant="ghost" icon={IconPresentation}>{tr("كل الدورات", "All courses")}</ButtonLink>}>
+      <div className="with-aside">
         <div className="stack">
-          <form className="composer inline" onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/chapters", { method: "POST", body: JSON.stringify({ courseId: id, title }) }); setTitle(""); await load() }}>
-            <Field label={lang === "ar" ? "فصل" : "Chapter"} value={title} onChange={(e) => setTitle(e.target.value)} />
-            <button className="btn" type="submit">{lang === "ar" ? "إضافة فصل" : "Add chapter"}</button>
-          </form>
-          {chapters.map((chapter) => <Chapter key={chapter.id} chapter={chapter} />)}
-        </div>
-        <aside className="sheet stack">
-          <h2>{lang === "ar" ? "الأكواد" : "Codes"}</h2>
-          <form className="stack" onSubmit={async (event) => {
-            event.preventDefault()
-            const result = await api<{ remaining: number }>(`/api/teacher/codes?courseId=${id}`, { method: "POST", body: JSON.stringify({ count }) })
-            setMessage(`${lang === "ar" ? "المتبقي" : "Remaining"}: ${result.remaining}`)
+          <Card as="form" onSubmit={async () => {
+            if (await add.run(async () => { await api("/api/teacher/chapters", { method: "POST", body: JSON.stringify({ courseId: id, title }) }); setTitle(""); await load() }, tr("أُضيف الفصل", "Chapter added"))) celebrate()
           }}>
-            <Field type="number" label={lang === "ar" ? "عدد الأكواد، حد 100" : "Codes, max 100"} value={count} onChange={(e) => setCount(Number(e.target.value))} />
-            <button className="btn" type="submit">{lang === "ar" ? "توليد" : "Generate"}</button>
-          </form>
-          <button className="ghost" type="button" onClick={() => download(`/api/teacher/courses/${id}/codes/export`, "tovi-codes.xlsx")}>{lang === "ar" ? "تنزيل الجدول" : "Download spreadsheet"}</button>
-          {message ? <Callout tone="info">{message}</Callout> : null}
+            <div className="card-body" style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
+              <div style={{ flex: "1 1 260px" }}><TextField label={tr("فصل جديد", "New chapter")} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={tr("مثال: الفصل الأول", "e.g. Chapter one")} /></div>
+              <Button variant="primary" type="submit" icon={IconPlus} busy={add.busy}>{tr("إضافة فصل", "Add chapter")}</Button>
+            </div>
+          </Card>
+          {chapters === null ? <Card pad><Skeleton lines={4} /></Card> : chapters.length === 0
+            ? <Card><EmptyState scene="books" title={tr("لا توجد فصول بعد", "No chapters yet")} hint={tr("أضف فصلاً ثم ضع فيه الدروس.", "Add a chapter, then put lessons in it.")} /></Card>
+            : chapters.map((chapter, index) => <Chapter key={chapter.id} chapter={chapter} index={index} open={openChapter === chapter.id || (openChapter === null && index === 0)} onToggle={() => setOpenChapter(openChapter === chapter.id ? "" : chapter.id)} />)}
+        </div>
+        <aside>
+          <Card as="form" onSubmit={async () => {
+            await codes.run(async () => {
+              const result = await api<{ remaining: number }>(`/api/teacher/codes?courseId=${id}`, { method: "POST", body: JSON.stringify({ count }) })
+              setRemaining(result.remaining)
+              toast.success(`${tr("المتبقي", "Remaining")}: ${result.remaining}`)
+            })
+          }}>
+            <CardHead title={tr("الأكواد", "Codes")} sub={tr("كل كود يفتح الدورة لطالب واحد", "Each code opens the course for one student")} icon={IconTicket} tone="yellow" />
+            <div className="card-body form">
+              <TextField type="number" min={1} label={tr("عدد الأكواد", "Number of codes")} help={tr("الحد 100 في المرة", "Up to 100 at a time")} value={count} onChange={(event) => setCount(Number(event.target.value))} />
+              {remaining != null ? <Alert tone="info">{tr("المتبقي", "Remaining")}: <strong className="num">{remaining}</strong></Alert> : null}
+            </div>
+            <div className="card-foot">
+              <Button variant="ghost" icon={IconDownload} onClick={() => download(`/api/teacher/courses/${id}/codes/export`, "tovi-codes.xlsx").catch((reason) => toast.error(reason.message))}>{tr("تنزيل الجدول", "Download spreadsheet")}</Button>
+              <span className="spacer" />
+              <Button variant="primary" type="submit" icon={IconBolt} busy={codes.busy}>{tr("توليد", "Generate")}</Button>
+            </div>
+          </Card>
           <div className="danger-zone">
-            <p>{lang === "ar" ? "تهيئة الدورة تعيد ضبط التسجيلات." : "Formatting the course resets enrollments."}</p>
-            <button className="danger" type="button" onClick={() => setAskFormat(true)}>{lang === "ar" ? "تهيئة الدورة" : "Format course"}</button>
+            <h3><IconAlertTriangle size={18} />{tr("منطقة حساسة", "Danger zone")}</h3>
+            <p>{tr("تهيئة الدورة تعيد ضبط التسجيلات.", "Formatting the course resets enrollments.")}</p>
+            <div><Button variant="danger-soft" onClick={() => setAskFormat(true)}>{tr("تهيئة الدورة", "Format course")}</Button></div>
           </div>
         </aside>
       </div>
-      {askFormat ? (
-        <div className="modal-back" onClick={() => setAskFormat(false)}>
-          <div className="modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
-            <h2>{lang === "ar" ? "تهيئة الدورة" : "Format course"}</h2>
-            <p className="lede">{lang === "ar" ? "سيُعاد ضبط تسجيلات هذه الدورة." : "Enrollments on this course will be reset."}</p>
-            <div className="modal-actions">
-              <button className="ghost" type="button" onClick={() => setAskFormat(false)}>{lang === "ar" ? "تراجع" : "Back"}</button>
-              <button className="danger" type="button" onClick={async () => { await api(`/api/teacher/courses/${id}/format`, { method: "POST" }); setMessage(lang === "ar" ? "تمت إعادة ضبط التسجيلات" : "Enrollments were reset"); setAskFormat(false) }}>{lang === "ar" ? "تهيئة" : "Format"}</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </div>
+      <ConfirmDialog open={askFormat} onClose={() => setAskFormat(false)} title={tr("تهيئة الدورة", "Format course")} body={tr("سيُعاد ضبط تسجيلات هذه الدورة.", "Enrollments on this course will be reset.")} confirmLabel={tr("تهيئة", "Format")}
+        onConfirm={async () => {
+          try { await api(`/api/teacher/courses/${id}/format`, { method: "POST" }); toast.success(tr("تمت إعادة ضبط التسجيلات", "Enrollments were reset")); setAskFormat(false) }
+          catch (reason) { toast.error(reason instanceof Error ? reason.message : "") }
+        }} />
+    </Screen>
   )
 }
 
-function Chapter({ chapter }: { chapter: Row }) {
-  const { lang } = useI18n()
+function Chapter({ chapter, index, open, onToggle }: { chapter: Row; index: number; open: boolean; onToggle: () => void }) {
+  const { tr } = useI18n()
   const [lessons, setLessons] = useState<Row[]>([])
   const [title, setTitle] = useState("")
   const [video, setVideo] = useState("")
+  const add = useAction()
+  const toast = useToast()
   async function load() { setLessons(await api(`/api/teacher/chapters/${chapter.id}/lessons`)) }
-  useEffect(() => { void load() }, [chapter.id])
+  useEffect(() => { load().catch(() => setLessons([])) }, [chapter.id])
+  async function move(from: number, to: number) {
+    const ids = lessons.map((item) => item.id)
+    ;[ids[from], ids[to]] = [ids[to], ids[from]]
+    try { await api(`/api/teacher/chapters/${chapter.id}/lessons/order`, { method: "PUT", body: JSON.stringify({ lessonIds: ids }) }); await load() }
+    catch (reason) { toast.error(reason instanceof Error ? reason.message : "") }
+  }
   return (
-    <section className="sheet">
-      <h2>{chapter.title}</h2>
-      {lessons.map((lesson, index) => (
-        <div key={lesson.id} className="lesson-row">
-          <span>{lesson.title}{lesson.videoReference ? <small> · {lesson.videoReference}</small> : null}</span>
-          <button className="ghost" type="button" disabled={index === 0} aria-label={lang === "ar" ? "تقديم" : "Move up"} onClick={async () => { const ids = lessons.map((item) => item.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; await api(`/api/teacher/chapters/${chapter.id}/lessons/order`, { method: "PUT", body: JSON.stringify({ lessonIds: ids }) }); await load() }}>↑</button>
-        </div>
-      ))}
-      <form className="form-grid" style={{ marginTop: 12 }} onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/lessons", { method: "POST", body: JSON.stringify({ chapterId: chapter.id, title, videoReference: video || null }) }); setTitle(""); setVideo(""); await load() }}>
-        <Field label={lang === "ar" ? "درس" : "Lesson"} value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Field label={lang === "ar" ? "مرجع الفيديو" : "Video reference"} value={video} onChange={(e) => setVideo(e.target.value)} />
-        <button className="btn" type="submit">{lang === "ar" ? "إضافة" : "Add"}</button>
-      </form>
-    </section>
-  )
-}
-
-function Summaries() {
-  const { lang } = useI18n()
-  const [title, setTitle] = useState("")
-  const [body, setBody] = useState("")
-  const [tick, setTick] = useState(0)
-  return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "الملخصات" : "Summaries"} />
-      <form className="sheet stack" onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/summaries", { method: "POST", body: JSON.stringify({ title, body }) }); setTitle(""); setBody(""); setTick((value) => value + 1) }}>
-        <Field label={lang === "ar" ? "العنوان" : "Title"} value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Area label={lang === "ar" ? "النص" : "Body"} value={body} onChange={(e) => setBody(e.target.value)} />
-        <button className="btn" type="submit">{lang === "ar" ? "حفظ الملخص" : "Save summary"}</button>
-      </form>
-      <Resource key={tick} path="/api/teacher/summaries" title={lang === "ar" ? "المحفوظ" : "Saved"} columns={[{ key: "title", label: lang === "ar" ? "العنوان" : "Title" }]} />
+    <div className={open ? "acc open" : "acc"}>
+      <button type="button" className="acc-head" aria-expanded={open} onClick={onToggle}>
+        <span className="index-badge tone-green">{index + 1}</span>
+        <h3>{chapter.title}</h3>
+        <Badge plain>{lessons.length} {tr("درس", "lessons")}</Badge>
+        <IconChevronDown size={20} className="chev" aria-hidden="true" />
+      </button>
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div className="acc-body" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }} style={{ overflow: "hidden" }}>
+            <div className="list">
+              {lessons.length === 0 ? <EmptyState compact scene="books" title={tr("لا دروس في هذا الفصل", "No lessons in this chapter")} /> : lessons.map((lesson, i) => (
+                <div key={lesson.id} className="list-item">
+                  <span className="index-badge">{i + 1}</span>
+                  <div className="li-main"><strong>{lesson.title}</strong>{lesson.videoReference ? <small><IconMovie size={13} style={{ display: "inline", verticalAlign: "-2px" }} /> {lesson.videoReference}</small> : null}</div>
+                  <div className="li-actions">
+                    <IconButton icon={IconArrowUp} size="sm" label={tr("تقديم", "Move up")} disabled={i === 0} onClick={() => move(i - 1, i)} />
+                    <IconButton icon={IconArrowDown} size="sm" label={tr("تأخير", "Move down")} disabled={i === lessons.length - 1} onClick={() => move(i, i + 1)} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <form className="inner" style={{ borderTop: "1px solid var(--line-soft)", background: "var(--surface-2)" }} onSubmit={async (event) => {
+              event.preventDefault()
+              if (await add.run(async () => { await api("/api/teacher/lessons", { method: "POST", body: JSON.stringify({ chapterId: chapter.id, title, videoReference: video || null }) }); setTitle(""); setVideo(""); await load() }, tr("أُضيف الدرس", "Lesson added"))) celebrate(event.currentTarget)
+            }}>
+              <div className="inline-add">
+                <TextField label={tr("درس جديد", "New lesson")} value={title} onChange={(event) => setTitle(event.target.value)} />
+                <TextField label={tr("مرجع الفيديو", "Video reference")} optional icon={IconMovie} value={video} onChange={(event) => setVideo(event.target.value)} dir="ltr" />
+                <div><Button type="submit" icon={IconPlus} busy={add.busy}>{tr("إضافة", "Add")}</Button></div>
+              </div>
+            </form>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   )
 }
 
+/* ---------------- Summaries ---------------- */
+
+function Summaries() {
+  const { tr } = useI18n()
+  const [title, setTitle] = useState("")
+  const [body, setBody] = useState("")
+  const [tick, setTick] = useState(0)
+  const { busy, run } = useAction()
+  return (
+    <Screen lede={tr("ملخصات مكتوبة تُفتح بالأكواد مثل الدورات.", "Written summaries, opened with codes like courses.")}>
+      <div className="with-aside">
+        <Resource key={tick} path="/api/teacher/summaries" title={tr("المحفوظ", "Saved")} heading={tr("الملخصات المحفوظة", "Saved summaries")} columns={[{ key: "title", label: tr("العنوان", "Title"), render: (row) => <span className="cell-main"><span className="index-badge tone-yellow"><IconNotes size={16} /></span>{String(row.title ?? "")}</span> }]} />
+        <aside>
+          <Card as="form" onSubmit={async (event) => {
+            const target = event.currentTarget
+            if (await run(async () => { await api("/api/teacher/summaries", { method: "POST", body: JSON.stringify({ title, body }) }); setTitle(""); setBody(""); setTick((value) => value + 1) }, tr("حُفظ الملخص", "Summary saved"))) celebrate(target)
+          }}>
+            <CardHead title={tr("ملخص جديد", "New summary")} icon={IconNotes} tone="yellow" />
+            <div className="card-body form">
+              <TextField label={tr("العنوان", "Title")} value={title} onChange={(event) => setTitle(event.target.value)} />
+              <TextArea label={tr("النص", "Body")} value={body} onChange={(event) => setBody(event.target.value)} rows={8} />
+            </div>
+            <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" icon={IconDeviceFloppy} busy={busy}>{tr("حفظ الملخص", "Save summary")}</Button></div>
+          </Card>
+        </aside>
+      </div>
+    </Screen>
+  )
+}
+
+/* ---------------- Exams ---------------- */
+
 function Exams() {
-  const { lang } = useI18n()
+  const { tr } = useI18n()
   const [courses, setCourses] = useState<Row[]>([])
   const [chapters, setChapters] = useState<Row[]>([])
   const [lessons, setLessons] = useState<Row[]>([])
@@ -242,10 +354,10 @@ function Exams() {
   const [endDate, setEndDate] = useState("")
   const [groupIds, setGroupIds] = useState<string[]>([])
   const [revision, setRevision] = useState(0)
+  const [open, setOpen] = useState(false)
+  const { busy, run } = useAction()
   useEffect(() => { api<{ items: Row[] }>("/api/teacher/courses").then((page) => setCourses(page.items ?? [])).catch(() => setCourses([])) }, [])
-  useEffect(() => {
-    api<Row[] | { items: Row[] }>("/api/teacher/groups").then((data) => setGroups(Array.isArray(data) ? data : data.items ?? [])).catch(() => setGroups([]))
-  }, [])
+  useEffect(() => { api<Row[] | { items: Row[] }>("/api/teacher/groups").then((data) => setGroups(list(data))).catch(() => setGroups([])) }, [])
   useEffect(() => {
     if (!courseId) { setChapters([]); return }
     api<Row[]>(`/api/teacher/courses/${courseId}/chapters`).then(setChapters).catch(() => setChapters([]))
@@ -258,205 +370,316 @@ function Exams() {
   if (courseId) query.set("courseId", courseId)
   if (chapterId) query.set("chapterId", chapterId)
   if (lessonId) query.set("lessonId", lessonId)
+  const none = { value: "", label: tr("الكل", "All") }
+  const placement = (
+    <Fields>
+      <Select label={tr("الدورة", "Course")} value={courseId} onChange={(value) => { setCourseId(value); setChapterId(""); setLessonId("") }} options={[none, ...courses.map((row) => ({ value: row.id, label: row.title }))]} />
+      <Select label={tr("الفصل", "Chapter")} value={chapterId} disabled={!courseId} onChange={(value) => { setChapterId(value); setLessonId("") }} options={[none, ...chapters.map((row) => ({ value: row.id, label: row.title }))]} />
+      <Select label={tr("الدرس", "Lesson")} value={lessonId} disabled={!chapterId} onChange={setLessonId} options={[none, ...lessons.map((row) => ({ value: row.id, label: row.title }))]} />
+    </Fields>
+  )
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "الاختبارات" : "Exams"} />
-      <form className="sheet form-grid" onSubmit={async (event) => {
-        event.preventDefault()
-        await api("/api/teacher/exams", { method: "POST", body: JSON.stringify({ title, mark, endDate: new Date(endDate).toISOString(), courseId: courseId || null, chapterId: chapterId || null, lessonId: lessonId || null, groupIds }) })
-        setRevision((value) => value + 1)
-      }}>
-        <Field label={lang === "ar" ? "عنوان الاختبار" : "Exam title"} value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Field type="number" label={lang === "ar" ? "الدرجة، حد 100" : "Mark, max 100"} value={mark} onChange={(e) => setMark(Number(e.target.value))} />
-        <Field type="datetime-local" label={lang === "ar" ? "تاريخ الانتهاء" : "End"} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-        <SelectField label={lang === "ar" ? "الدورة" : "Course"} value={courseId} onChange={(value) => { setCourseId(value); setChapterId(""); setLessonId("") }} options={[{ value: "", label: "—" }, ...courses.map((row) => ({ value: row.id, label: row.title }))]} />
-        <SelectField label={lang === "ar" ? "الفصل" : "Chapter"} value={chapterId} onChange={(value) => { setChapterId(value); setLessonId("") }} options={[{ value: "", label: "—" }, ...chapters.map((row) => ({ value: row.id, label: row.title }))]} />
-        <SelectField label={lang === "ar" ? "الدرس" : "Lesson"} value={lessonId} onChange={setLessonId} options={[{ value: "", label: "—" }, ...lessons.map((row) => ({ value: row.id, label: row.title }))]} />
-        <div className="span-2">
-          <p className="lede">{lang === "ar" ? "المجموعات" : "Groups"}</p>
-          <div className="perm-grid">
-            {groups.map((row) => {
-              const on = groupIds.includes(row.id)
-              return (
-                <label key={row.id} className={on ? "perm on" : "perm"}>
-                  <input type="checkbox" checked={on} onChange={() => setGroupIds(on ? groupIds.filter((item) => item !== row.id) : [...groupIds, row.id])} />
-                  <span>{row.name}</span>
-                </label>
-              )
-            })}
-          </div>
+    <Screen lede={tr("الاختبارات حسب الدورة والفصل والدرس.", "Exams by course, chapter, and lesson.")} actions={<Button variant="primary" icon={IconPlus} onClick={() => setOpen(true)}>{tr("اختبار جديد", "New exam")}</Button>}>
+      <Card>
+        <CardHead title={tr("تصفية", "Filter")} sub={tr("الاختيار نفسه يحدد مكان الاختبار الجديد", "The same selection places a new exam")} />
+        <div className="card-body">{placement}</div>
+      </Card>
+      <ExamLinks query={`${query.toString()}&revision=${revision}`} action={<Button variant="primary" icon={IconPlus} onClick={() => setOpen(true)}>{tr("اختبار جديد", "New exam")}</Button>} />
+      <Dialog open={open} onClose={() => setOpen(false)} title={tr("اختبار جديد", "New exam")} icon={IconClipboardCheck} tone="coral" size="lg" busy={busy}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          const ok = await run(() => api("/api/teacher/exams", { method: "POST", body: JSON.stringify({ title, mark, endDate: new Date(endDate).toISOString(), courseId: courseId || null, chapterId: chapterId || null, lessonId: lessonId || null, groupIds }) }), tr("حُفظ الاختبار", "Exam saved"))
+          if (ok) { setRevision((value) => value + 1); setOpen(false); celebrate() }
+        }}
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={busy}>{tr("حفظ الاختبار", "Save exam")}</Button></>}>
+        <div className="form">
+          <FormSection step={1} title={tr("الأساسيات", "Basics")}>
+            <Fields>
+              <TextField className="span-all" label={tr("عنوان الاختبار", "Exam title")} value={title} onChange={(event) => setTitle(event.target.value)} />
+              <TextField type="number" label={tr("الدرجة", "Mark")} help={tr("الحد 100", "Max 100")} value={mark} onChange={(event) => setMark(Number(event.target.value))} />
+              <DateTimeField label={tr("تاريخ الانتهاء", "End")} value={endDate} onChange={setEndDate} required />
+            </Fields>
+          </FormSection>
+          <FormSection step={2} title={tr("المكان", "Placement")} sub={tr("اختياري: دورة ثم فصل ثم درس", "Optional: course, then chapter, then lesson")}>{placement}</FormSection>
+          <FormSection step={3} title={tr("المجموعات", "Groups")}>
+            <ChoiceChips label={tr("المجموعات المستهدفة", "Target groups")} options={groups.map((row) => ({ value: row.id, label: row.name }))} selected={groupIds} onChange={setGroupIds} emptyText={tr("لا توجد مجموعات بعد", "No groups yet")} />
+          </FormSection>
         </div>
-        <button className="btn" type="submit">{lang === "ar" ? "حفظ الاختبار" : "Save exam"}</button>
-      </form>
-      <ExamLinks query={`${query.toString()}&revision=${revision}`} />
-    </div>
+      </Dialog>
+    </Screen>
   )
 }
 
-function ExamLinks({ query }: { query: string }) {
-  const [rows, setRows] = useState<Row[]>([])
+function ExamLinks({ query, action }: { query: string; action: ReactNode }) {
+  const { tr, lang } = useI18n()
+  const [rows, setRows] = useState<Row[] | null>(null)
   useEffect(() => { api<{ items: Row[] }>(`/api/teacher/exams?${query}`).then((page) => setRows(page.items ?? [])).catch(() => setRows([])) }, [query])
-  return <CourseCards rows={rows.map((row) => ({ id: row.id, title: row.title, meta: `${row.status} · ${row.mark}` }))} href={(id) => `/exams/${id}`} empty="" />
+  if (rows === null) return <div className="tiles">{Array.from({ length: 3 }).map((_, i) => <Card key={i} pad><Skeleton lines={2} block /></Card>)}</div>
+  return <CoverTiles scene="calendar" rows={rows.map((row) => ({ id: row.id, title: row.title, meta: <>{enumText(String(row.status ?? ""), lang)} · {tr("الدرجة", "Mark")} <span className="num">{row.mark}</span></> }))} href={(id) => `/exams/${id}`} emptyTitle={tr("لا توجد اختبارات هنا", "No exams here")} emptyHint={tr("غيّر التصفية أو أنشئ اختباراً.", "Change the filter or create an exam.")} emptyAction={action} />
 }
 
 function ExamDesk() {
   const { id = "" } = useParams()
-  const { lang } = useI18n()
-  const [questions, setQuestions] = useState<Row[]>([])
+  const { tr, lang } = useI18n()
+  const [questions, setQuestions] = useState<Row[] | null>(null)
   const [text, setText] = useState("")
   const [mark, setMark] = useState(10)
   const [type, setType] = useState("OpenEnded")
   const [correct, setCorrect] = useState("true")
+  const [removing, setRemoving] = useState<Row | null>(null)
+  const toast = useToast()
+  const { busy, run } = useAction()
   async function load() { setQuestions(await api(`/api/teacher/exams/${id}/questions`)) }
-  useEffect(() => { void load() }, [id])
+  useEffect(() => { load().catch(() => setQuestions([])) }, [id])
+  const typeTone: Record<string, string> = { OpenEnded: "purple", MultipleChoice: "sky", TrueFalse: "yellow" }
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "أسئلة الاختبار" : "Exam questions"} action={<button className="ghost" type="button" onClick={() => download(`/api/teacher/exams/${id}/codes/export`, "tovi-codes.xlsx")}>{lang === "ar" ? "تنزيل أكواد الاختبار" : "Download exam codes"}</button>} />
-      <form className="sheet stack" onSubmit={async (event) => {
-        event.preventDefault()
-        const body: Record<string, unknown> = { type, text, mark }
-        if (type === "TrueFalse") body.correct = correct === "true"
-        if (type === "MultipleChoice") body.options = [{ text: "أ", correct: true }, { text: "ب", correct: false }]
-        await api(`/api/teacher/exams/${id}/questions`, { method: "POST", body: JSON.stringify(body) })
-        await load()
-      }}>
-        <SelectField label={lang === "ar" ? "النوع" : "Type"} value={type} onChange={setType} options={[{ value: "OpenEnded", label: "OpenEnded" }, { value: "MultipleChoice", label: "MultipleChoice" }, { value: "TrueFalse", label: "TrueFalse" }]} />
-        <Area label={lang === "ar" ? "نص السؤال" : "Question"} value={text} onChange={(e) => setText(e.target.value)} />
-        <Field type="number" label={lang === "ar" ? "درجة السؤال، حد 100" : "Question mark, max 100"} value={mark} onChange={(e) => setMark(Number(e.target.value))} />
-        {type === "TrueFalse" ? <SelectField label={lang === "ar" ? "الصحيح" : "Correct"} value={correct} onChange={setCorrect} options={[{ value: "true", label: "true" }, { value: "false", label: "false" }]} /> : null}
-        {type === "MultipleChoice" ? <p className="lede">{lang === "ar" ? "يُحفظ خياران: أ صحيح، وب غير صحيح." : "Two options are saved: أ is correct, ب is not."}</p> : null}
-        <button className="btn" type="submit">{lang === "ar" ? "إضافة سؤال" : "Add question"}</button>
-      </form>
-      {questions.map((question) => (
-        <article key={question.id} className="record">
-          <span>{question.text} · {question.type} · {question.mark}</span>
-          <button className="danger" type="button" onClick={async () => { await api(`/api/teacher/questions/${question.id}`, { method: "DELETE" }); await load() }}>{lang === "ar" ? "حذف" : "Delete"}</button>
-        </article>
-      ))}
-    </div>
+    <Screen title={tr("أسئلة الاختبار", "Exam questions")} lede={tr("أضف الأسئلة بأنواعها الثلاثة. الدرجة لكل سؤال حدها 100.", "Add questions of three types. Each question is worth up to 100.")}
+      actions={<Button icon={IconDownload} onClick={() => download(`/api/teacher/exams/${id}/codes/export`, "tovi-codes.xlsx").catch((reason) => toast.error(reason.message))}>{tr("تنزيل أكواد الاختبار", "Download exam codes")}</Button>}>
+      <div className="with-aside">
+        <Card>
+          <CardHead title={tr("الأسئلة", "Questions")} sub={questions ? `${questions.length} ${tr("سؤال", "questions")}` : undefined} icon={IconQuestionMark} tone="coral" />
+          {questions === null ? <div className="card-body"><Skeleton lines={5} /></div> : questions.length === 0 ? <EmptyState scene="search" title={tr("لا أسئلة بعد", "No questions yet")} hint={tr("أضف أول سؤال من النموذج.", "Add the first question from the form.")} /> : (
+            <div className="list">
+              {questions.map((question, index) => (
+                <motion.div key={question.id} className="list-item" layout initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                  <span className={`index-badge tone-${typeTone[question.type] ?? "navy"}`}>{index + 1}</span>
+                  <div className="li-main"><strong style={{ whiteSpace: "pre-wrap" }}>{question.text}</strong><small>{enumText(String(question.type), lang)} · {tr("الدرجة", "Mark")} <span className="num">{question.mark}</span></small></div>
+                  <IconButton icon={IconTrash} size="sm" tone="danger" label={tr("حذف", "Delete")} onClick={() => setRemoving(question)} />
+                </motion.div>
+              ))}
+            </div>
+          )}
+        </Card>
+        <aside>
+          <Card as="form" onSubmit={async (event) => {
+            const target = event.currentTarget
+            const body: Record<string, unknown> = { type, text, mark }
+            if (type === "TrueFalse") body.correct = correct === "true"
+            if (type === "MultipleChoice") body.options = [{ text: "أ", correct: true }, { text: "ب", correct: false }]
+            if (await run(async () => { await api(`/api/teacher/exams/${id}/questions`, { method: "POST", body: JSON.stringify(body) }); await load() }, tr("أُضيف السؤال", "Question added"))) { setText(""); celebrate(target) }
+          }}>
+            <CardHead title={tr("سؤال جديد", "New question")} icon={IconPlus} tone="green" />
+            <div className="card-body form">
+              <Segmented block label={tr("النوع", "Type")} value={type} onChange={setType} options={[
+                { value: "OpenEnded", label: tr("مقالي", "Open") },
+                { value: "MultipleChoice", label: tr("اختيارات", "Choice") },
+                { value: "TrueFalse", label: tr("صح/خطأ", "True/False") },
+              ]} />
+              <TextArea label={tr("نص السؤال", "Question")} value={text} onChange={(event) => setText(event.target.value)} />
+              <TextField type="number" label={tr("درجة السؤال", "Question mark")} help={tr("الحد 100", "Max 100")} value={mark} onChange={(event) => setMark(Number(event.target.value))} />
+              {type === "TrueFalse" ? <Segmented block label={tr("الإجابة الصحيحة", "Correct answer")} value={correct} onChange={setCorrect} options={[{ value: "true", label: tr("صح", "True"), icon: IconCheck }, { value: "false", label: tr("خطأ", "False"), icon: IconX }]} /> : null}
+              {type === "MultipleChoice" ? <Alert tone="info">{tr("يُحفظ خياران: أ صحيح، وب غير صحيح.", "Two options are saved: أ is correct, ب is not.")}</Alert> : null}
+            </div>
+            <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" icon={IconPlus} busy={busy}>{tr("إضافة سؤال", "Add question")}</Button></div>
+          </Card>
+        </aside>
+      </div>
+      <ConfirmDialog open={removing !== null} onClose={() => setRemoving(null)} title={tr("حذف السؤال", "Delete question")} body={removing?.text} confirmLabel={tr("حذف", "Delete")}
+        onConfirm={async () => {
+          if (!removing) return
+          try { await api(`/api/teacher/questions/${removing.id}`, { method: "DELETE" }); await load(); setRemoving(null); toast.success(tr("حُذف السؤال", "Question deleted")) }
+          catch (reason) { toast.error(reason instanceof Error ? reason.message : "") }
+        }} />
+    </Screen>
   )
 }
+
+/* ---------------- Groups ---------------- */
 
 function Groups() {
-  const { lang } = useI18n()
+  const { tr } = useI18n()
   const [name, setName] = useState("")
   const [tick, setTick] = useState(0)
+  const { busy, run } = useAction()
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "المجموعات" : "Groups"} />
-      <form className="composer inline" onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/groups", { method: "POST", body: JSON.stringify({ name }) }); setName(""); setTick((value) => value + 1) }}>
-        <Field label={lang === "ar" ? "اسم المجموعة" : "Group"} value={name} onChange={(e) => setName(e.target.value)} />
-        <button className="btn" type="submit">{lang === "ar" ? "إنشاء" : "Create"}</button>
-      </form>
-      <Resource key={tick} path="/api/teacher/groups" title={lang === "ar" ? "المجموعات" : "Groups"} columns={[{ key: "name", label: lang === "ar" ? "الاسم" : "Name" }]} />
-    </div>
+    <Screen lede={tr("مجموعات الطلاب التي تستهدفها الاختبارات.", "Student groups that exams can target.")}>
+      <Card as="form" onSubmit={async (event) => {
+        const target = event.currentTarget
+        if (await run(async () => { await api("/api/teacher/groups", { method: "POST", body: JSON.stringify({ name }) }); setName(""); setTick((value) => value + 1) }, tr("أُنشئت المجموعة", "Group created"))) celebrate(target)
+      }}>
+        <div className="card-body" style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 260px" }}><TextField label={tr("اسم المجموعة", "Group")} icon={IconUsersGroup} value={name} onChange={(event) => setName(event.target.value)} /></div>
+          <Button variant="primary" type="submit" icon={IconPlus} busy={busy}>{tr("إنشاء", "Create")}</Button>
+        </div>
+      </Card>
+      <Resource key={tick} path="/api/teacher/groups" title={tr("المجموعات", "Groups")} columns={[{ key: "name", label: tr("الاسم", "Name"), render: (row) => <span className="cell-main"><span className="index-badge tone-sky"><IconUsersGroup size={16} /></span>{String(row.name ?? "")}</span> }]} />
+    </Screen>
   )
 }
+
+/* ---------------- Assistants and staff ---------------- */
 
 function Staff() {
-  const { lang } = useI18n()
-  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "", password: "", style: "Assistant", groupName: "" })
+  const { tr } = useI18n()
+  const empty = { firstName: "", lastName: "", phone: "", password: "", style: "Assistant", groupName: "" }
+  const [form, setForm] = useState(empty)
   const [selected, setSelected] = useState<string[]>([])
-  const [message, setMessage] = useState("")
   const [tick, setTick] = useState(0)
+  const [open, setOpen] = useState(false)
+  const { busy, run } = useAction()
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "المساعدون والموظفون" : "Assistants and staff"} />
-      <form className="sheet stack" onSubmit={async (event) => {
-        event.preventDefault()
-        let groupId: string | undefined
-        if (form.style === "Staff") {
-          const group = await api<{ id: string }>("/api/teacher/permission-groups", { method: "POST", body: JSON.stringify({ name: form.groupName || form.firstName, permissions: selected }) })
-          groupId = group.id
-        }
-        await api("/api/teacher/employees", { method: "POST", body: JSON.stringify({ ...form, style: form.style, permissions: form.style === "Assistant" ? selected : [], groupId }) })
-        setMessage(lang === "ar" ? "تم إنشاء الحساب والصلاحيات على الخادم" : "Account and permissions were saved on the server")
-        setTick((value) => value + 1)
-      }}>
-        <div className="form-grid">
-          <Field label={lang === "ar" ? "الاسم" : "First"} value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
-          <Field label={lang === "ar" ? "اللقب" : "Last"} value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-          <Field label={lang === "ar" ? "الهاتف" : "Phone"} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          <Field type="password" label={lang === "ar" ? "كلمة المرور" : "Password"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" />
-          <SelectField label={lang === "ar" ? "النوع" : "Style"} value={form.style} onChange={(value) => setForm({ ...form, style: value })} options={[{ value: "Assistant", label: lang === "ar" ? "مساعد" : "Assistant" }, { value: "Staff", label: lang === "ar" ? "موظف" : "Employee" }]} />
-          {form.style === "Staff" ? <Field label={lang === "ar" ? "اسم مجموعة الصلاحيات" : "Permission group"} value={form.groupName} onChange={(e) => setForm({ ...form, groupName: e.target.value })} /> : null}
+    <Screen title={tr("المساعدون والموظفون", "Assistants and staff")} lede={tr("حسابات تعمل معك بصلاحيات تختارها.", "Accounts that work with you, with the permissions you choose.")}
+      actions={<Button variant="primary" icon={IconUserPlus} onClick={() => setOpen(true)}>{tr("حساب جديد", "New account")}</Button>}>
+      <Resource key={tick} path="/api/teacher/employees" title={tr("الموظفون", "Employees")} columns={[
+        { key: "firstName", label: tr("الاسم", "Name"), render: (row) => <span className="cell-main"><Avatar name={String(row.firstName ?? "?")} />{String(row.firstName ?? "")}</span> },
+        { key: "phone", label: tr("الهاتف", "Phone"), render: (row) => <span dir="ltr" className="num">{String(row.phone ?? "—")}</span> },
+        { key: "employeeStyle", label: tr("النوع", "Style"), render: (row) => <StatusBadge value={row.employeeStyle} /> },
+      ]} />
+      <Dialog open={open} onClose={() => setOpen(false)} title={tr("حساب جديد", "New account")} icon={IconUserPlus} tone="purple" size="lg" busy={busy}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          const ok = await run(async () => {
+            let groupId: string | undefined
+            if (form.style === "Staff") {
+              const group = await api<{ id: string }>("/api/teacher/permission-groups", { method: "POST", body: JSON.stringify({ name: form.groupName || form.firstName, permissions: selected }) })
+              groupId = group.id
+            }
+            await api("/api/teacher/employees", { method: "POST", body: JSON.stringify({ ...form, style: form.style, permissions: form.style === "Assistant" ? selected : [], groupId }) })
+          }, tr("تم إنشاء الحساب والصلاحيات على الخادم", "Account and permissions were saved on the server"))
+          if (ok) { setTick((value) => value + 1); setOpen(false); setForm(empty); setSelected([]); celebrate() }
+        }}
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={busy}>{tr("حفظ", "Save")}</Button></>}>
+        <div className="form">
+          <FormSection step={1} title={tr("الحساب", "Account")}>
+            <Fields>
+              <TextField label={tr("الاسم", "First")} value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} />
+              <TextField label={tr("اللقب", "Last")} value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} />
+              <TextField label={tr("الهاتف", "Phone")} value={form.phone} inputMode="tel" dir="ltr" onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+              <TextField type="password" label={tr("كلمة المرور", "Password")} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} autoComplete="new-password" />
+            </Fields>
+          </FormSection>
+          <FormSection step={2} title={tr("الدور", "Role")} sub={tr("المساعد يأخذ الصلاحيات مباشرة، والموظف يأخذها عبر مجموعة.", "An assistant gets permissions directly. An employee gets them through a group.")}>
+            <Segmented block label={tr("النوع", "Style")} value={form.style} onChange={(value) => setForm({ ...form, style: value })} options={[{ value: "Assistant", label: tr("مساعد", "Assistant") }, { value: "Staff", label: tr("موظف", "Employee") }]} />
+            {form.style === "Staff" ? <TextField label={tr("اسم مجموعة الصلاحيات", "Permission group")} value={form.groupName} onChange={(event) => setForm({ ...form, groupName: event.target.value })} help={tr("إن تُرك فارغاً يُستخدم الاسم", "If left empty, the first name is used")} /> : null}
+          </FormSection>
+          <FormSection step={3} title={tr("الصلاحيات", "Permissions")}>
+            <PermissionPicker slugs={teacherPermissions} selected={selected} onChange={setSelected} />
+          </FormSection>
         </div>
-        <PermissionPicker slugs={teacherPermissions} selected={selected} onChange={setSelected} lang={lang} />
-        <button className="btn" type="submit">{lang === "ar" ? "حفظ" : "Save"}</button>
-        {message ? <Callout tone="ok">{message}</Callout> : null}
-      </form>
-      <Resource key={tick} path="/api/teacher/employees" title={lang === "ar" ? "الموظفون" : "Employees"} columns={[{ key: "firstName", label: lang === "ar" ? "الاسم" : "Name" }, { key: "phone", label: lang === "ar" ? "الهاتف" : "Phone" }, { key: "employeeStyle", label: lang === "ar" ? "النوع" : "Style" }]} />
-    </div>
+      </Dialog>
+    </Screen>
   )
 }
 
+/* ---------------- Classrooms ---------------- */
+
 function Classrooms() {
-  const { lang } = useI18n()
+  const { tr } = useI18n()
   const [title, setTitle] = useState("")
   const [code, setCode] = useState("")
-  const [message, setMessage] = useState("")
+  const [redeemed, setRedeemed] = useState(false)
   const [tick, setTick] = useState(0)
+  const open = useAction()
+  const redeem = useAction()
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "القاعات" : "Classrooms"} />
-      <div className="split">
-        <form className="sheet stack" onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/classrooms", { method: "POST", body: JSON.stringify({ title }) }); setTitle(""); setTick((value) => value + 1) }}>
-          <h2>{lang === "ar" ? "قاعة جديدة" : "New classroom"}</h2>
-          <Field label={lang === "ar" ? "العنوان" : "Title"} value={title} onChange={(e) => setTitle(e.target.value)} />
-          <button className="btn" type="submit">{lang === "ar" ? "فتح" : "Open"}</button>
-        </form>
-        <form className="sheet stack" onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/hour-packages/redeem", { method: "POST", body: JSON.stringify({ code }) }); setMessage(lang === "ar" ? "تم تفعيل باقة الساعات" : "Hour package activated") }}>
-          <h2>{lang === "ar" ? "باقة الساعات" : "Hour package"}</h2>
-          <Field label={lang === "ar" ? "كود باقة الساعات" : "Hour package code"} value={code} onChange={(e) => setCode(e.target.value)} />
-          <button className="btn" type="submit">{lang === "ar" ? "تفعيل" : "Redeem"}</button>
-          {message ? <Callout tone="ok">{message}</Callout> : null}
-        </form>
+    <Screen lede={tr("القاعات التي تُجدول فيها حصصك المباشرة، وباقة ساعاتها.", "Rooms for your live classes, and the hour package behind them.")}>
+      <div className="grid-2">
+        <Card as="form" onSubmit={async (event) => {
+          const target = event.currentTarget
+          if (await open.run(async () => { await api("/api/teacher/classrooms", { method: "POST", body: JSON.stringify({ title }) }); setTitle(""); setTick((value) => value + 1) }, tr("فُتحت القاعة", "Classroom opened"))) celebrate(target)
+        }}>
+          <CardHead title={tr("قاعة جديدة", "New classroom")} icon={IconChalkboard} tone="purple" />
+          <div className="card-body"><TextField label={tr("العنوان", "Title")} value={title} onChange={(event) => setTitle(event.target.value)} /></div>
+          <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" icon={IconPlus} busy={open.busy}>{tr("فتح", "Open")}</Button></div>
+        </Card>
+        <Card as="form" onSubmit={async (event) => {
+          const target = event.currentTarget
+          if (await redeem.run(() => api("/api/teacher/hour-packages/redeem", { method: "POST", body: JSON.stringify({ code }) }), tr("تم تفعيل باقة الساعات", "Hour package activated"))) { setRedeemed(true); celebrate(target) }
+        }}>
+          <CardHead title={tr("باقة الساعات", "Hour package")} icon={IconClockHour4} tone="sky" sub={tr("فعّل كود باقة لتشحن ساعات الحصص", "Redeem a package code to add class hours")} />
+          <div className="card-body form">
+            <TextField className="ctl-code" label={tr("كود باقة الساعات", "Hour package code")} icon={IconTicket} value={code} onChange={(event) => setCode(event.target.value)} dir="ltr" placeholder="PKG-XXXX-XXXX" />
+            {redeemed ? <Alert tone="ok">{tr("تم تفعيل باقة الساعات", "Hour package activated")}</Alert> : null}
+          </div>
+          <div className="card-foot"><span className="spacer" /><Button variant="sky" type="submit" busy={redeem.busy}>{tr("تفعيل", "Redeem")}</Button></div>
+        </Card>
       </div>
-      <Resource key={tick} path="/api/teacher/classrooms" title={lang === "ar" ? "القاعات" : "Classrooms"} columns={[{ key: "title", label: lang === "ar" ? "العنوان" : "Title" }, { key: "status", label: lang === "ar" ? "الحالة" : "Status" }]} />
-    </div>
+      <Resource key={tick} path="/api/teacher/classrooms" title={tr("القاعات", "Classrooms")} heading={tr("قاعاتك", "Your classrooms")} columns={[
+        { key: "title", label: tr("العنوان", "Title") },
+        { key: "status", label: tr("الحالة", "Status") },
+      ]} />
+    </Screen>
   )
+}
+
+/* ---------------- Sessions ---------------- */
+
+function SessionDate({ value }: { value: string }) {
+  const { locale } = useI18n()
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return <span className="date-block"><strong>—</strong></span>
+  return <span className="date-block tone-coral"><small>{date.toLocaleDateString(locale, { month: "short" })}</small><strong className="num">{date.toLocaleDateString(locale, { day: "numeric" })}</strong></span>
 }
 
 function Sessions() {
-  const { lang } = useI18n()
+  const { tr, locale } = useI18n()
   const [classrooms, setClassrooms] = useState<Row[]>([])
   const [classroomId, setClassroomId] = useState("")
   const [startsAt, setStartsAt] = useState("")
   const [duration, setDuration] = useState(60)
-  const [rows, setRows] = useState<Row[]>([])
+  const [rows, setRows] = useState<Row[] | null>(null)
   const [error, setError] = useState("")
+  const [cancelling, setCancelling] = useState<Row | null>(null)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
   async function load() { setRows(await api("/api/teacher/sessions")) }
-  useEffect(() => { void load() }, [])
-  useEffect(() => { api<Row[] | { items: Row[] }>("/api/teacher/classrooms").then((data) => setClassrooms(Array.isArray(data) ? data : data.items ?? [])).catch(() => setClassrooms([])) }, [])
+  useEffect(() => { load().catch(() => setRows([])) }, [])
+  useEffect(() => { api<Row[] | { items: Row[] }>("/api/teacher/classrooms").then((data) => setClassrooms(list(data))).catch(() => setClassrooms([])) }, [])
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "الجلسات" : "Sessions"} lede={lang === "ar" ? "الجدولة تخصم المدة كاملة، والإلغاء لا يعيد الرصيد." : "Scheduling deducts the full duration. Cancelling does not refund it."} />
-      <form className="sheet form-grid" onSubmit={async (event) => {
-        event.preventDefault()
-        setError("")
-        try {
-          await api("/api/teacher/sessions", { method: "POST", body: JSON.stringify({ classroomId, startsAt: new Date(startsAt).toISOString(), durationMinutes: duration }) })
-          await load()
-        } catch (reason) { setError(reason instanceof Error ? reason.message : "") }
-      }}>
-        <SelectField label={lang === "ar" ? "القاعة" : "Classroom"} value={classroomId} onChange={setClassroomId} options={[{ value: "", label: "—" }, ...classrooms.map((row) => ({ value: row.id, label: row.title || row.id }))]} />
-        <Field type="datetime-local" label={lang === "ar" ? "البداية" : "Starts"} value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
-        <SelectField label={lang === "ar" ? "المدة" : "Duration"} value={String(duration)} onChange={(value) => setDuration(Number(value))} options={[30, 45, 60, 90, 120].map((minutes) => ({ value: String(minutes), label: String(minutes) }))} />
-        <button className="btn" type="submit">{lang === "ar" ? "جدولة وخصم المدة كاملة" : "Schedule and deduct the full duration"}</button>
-        {error ? <Callout tone="bad">{error}</Callout> : null}
-      </form>
-      <section className="sheet">
-        {rows.map((row) => (
-          <article key={row.id} className="record">
-            <span>{row.startsAt} · {row.durationMinutes} · <StatusText value={String(row.status ?? "")} lang={lang} /></span>
-            <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <Link className="btn" to={`/meetings/${row.id}`}>{lang === "ar" ? "دخول الحصة" : "Enter meeting"}</Link>
-              <button className="ghost" type="button" onClick={async () => { await api(`/api/teacher/sessions/${row.id}/cancel`, { method: "POST" }); await load() }}>{lang === "ar" ? "إلغاء بلا استرجاع" : "Cancel, no refund"}</button>
-            </span>
-          </article>
-        ))}
-      </section>
-    </div>
+    <Screen lede={tr("الجدولة تخصم المدة كاملة، والإلغاء لا يعيد الرصيد.", "Scheduling deducts the full duration. Cancelling does not refund it.")}>
+      <div className="with-aside">
+        <Card>
+          <CardHead title={tr("حصصك", "Your classes")} icon={IconVideo} tone="coral" sub={rows ? `${rows.length}` : undefined} />
+          {rows === null ? <div className="card-body"><Skeleton lines={4} /></div> : rows.length === 0 ? <EmptyState scene="calendar" title={tr("لا توجد جلسات بعد", "No sessions yet")} hint={tr("جدول أول حصة من النموذج.", "Schedule your first class from the form.")} /> : (
+            <div className="list">
+              {rows.map((row) => (
+                <div key={row.id} className="list-item">
+                  <SessionDate value={row.startsAt} />
+                  <div className="li-main">
+                    <strong className="num">{formatDate(row.startsAt, locale, true)}</strong>
+                    <small><IconClockHour4 size={13} style={{ display: "inline", verticalAlign: "-2px" }} /> <span className="num">{row.durationMinutes}</span> {tr("دقيقة", "min")}</small>
+                  </div>
+                  <StatusBadge value={row.status} />
+                  <div className="li-actions">
+                    <ButtonLink to={`/meetings/${row.id}`} variant="primary" size="sm" icon={IconVideo}>{tr("دخول الحصة", "Enter meeting")}</ButtonLink>
+                    <ActionMenu actions={[{ label: tr("إلغاء بلا استرجاع", "Cancel, no refund"), icon: IconX, danger: true, onSelect: () => setCancelling(row) }]} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+        <aside>
+          <Card as="form" onSubmit={async (event) => {
+            const target = event.currentTarget
+            setError("")
+            setBusy(true)
+            try {
+              await api("/api/teacher/sessions", { method: "POST", body: JSON.stringify({ classroomId, startsAt: new Date(startsAt).toISOString(), durationMinutes: duration }) })
+              await load()
+              toast.success(tr("جُدولت الحصة", "Class scheduled"))
+              celebrate(target)
+            } catch (reason) { setError(reason instanceof Error ? reason.message : "") } finally { setBusy(false) }
+          }}>
+            <CardHead title={tr("جدولة حصة", "Schedule a class")} icon={IconCalendarPlus} tone="green" />
+            <div className="card-body form">
+              <Select label={tr("القاعة", "Classroom")} value={classroomId} onChange={setClassroomId} options={[{ value: "", label: "—" }, ...classrooms.map((row) => ({ value: row.id, label: row.title || row.id }))]} />
+              <DateTimeField label={tr("البداية", "Starts")} value={startsAt} onChange={setStartsAt} required />
+              <Segmented block label={tr("المدة بالدقائق", "Duration in minutes")} value={String(duration)} onChange={(value) => setDuration(Number(value))} options={[30, 45, 60, 90, 120].map((minutes) => ({ value: String(minutes), label: String(minutes) }))} />
+              <Alert tone="wait">{tr("تُخصم المدة كاملة عند الجدولة.", "The full duration is deducted when you schedule.")}</Alert>
+              {error ? <Alert tone="bad">{error}</Alert> : null}
+            </div>
+            <div className="card-foot"><Button variant="primary" type="submit" block busy={busy}>{tr("جدولة وخصم المدة كاملة", "Schedule and deduct the full duration")}</Button></div>
+          </Card>
+        </aside>
+      </div>
+      <ConfirmDialog open={cancelling !== null} onClose={() => setCancelling(null)} title={tr("إلغاء الحصة", "Cancel class")} body={tr("الإلغاء لا يعيد الدقائق المخصومة.", "Cancelling does not refund the deducted minutes.")} confirmLabel={tr("إلغاء بلا استرجاع", "Cancel, no refund")}
+        onConfirm={async () => {
+          if (!cancelling) return
+          try { await api(`/api/teacher/sessions/${cancelling.id}/cancel`, { method: "POST" }); await load(); setCancelling(null); toast.success(tr("أُلغيت الحصة", "Class cancelled")) }
+          catch (reason) { toast.error(reason instanceof Error ? reason.message : "") }
+        }} />
+    </Screen>
   )
 }
 
@@ -465,63 +688,116 @@ function MeetingRoom() {
   return <Meeting sessionId={id} role="teacher" />
 }
 
+/* ---------------- Plans ---------------- */
+
 function Plans({ me }: { me: SessionUser }) {
-  const { lang } = useI18n()
-  const [plans, setPlans] = useState<Row[]>([])
+  const { tr, locale } = useI18n()
+  const [plans, setPlans] = useState<Row[] | null>(null)
   const [url, setUrl] = useState("")
+  const [paying, setPaying] = useState("")
+  const toast = useToast()
   useEffect(() => { api<Row[]>("/api/teacher/plans").then(setPlans).catch(() => setPlans([])) }, [])
+  const tones = ["green", "sky", "purple", "yellow"]
   return (
-    <div className="page">
-      <Mast title={lang === "ar" ? "الباقات" : "Plans"} />
-      {plans.map((plan) => (
-        <article key={plan.id} className="sheet" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
-          <div>
-            <h2>{plan.title}</h2>
-            <p className="lede">{plan.priceYearly} IQD · {plan.codesCount}</p>
-          </div>
-          <button className="btn" type="button" onClick={async () => {
-            const result = await api<{ paymentUrl: string }>("/api/teacher/subscriptions", { method: "POST", body: JSON.stringify({ userId: me.ownerId, planId: plan.id }) })
-            setUrl(result.paymentUrl)
-          }}>{lang === "ar" ? "الدفع عبر البوابة" : "Pay through the gateway"}</button>
-        </article>
-      ))}
-      {url ? <a className="auth-link" href={url}>{url}</a> : null}
-      <Resource path="/api/teacher/subscriptions" title={lang === "ar" ? "اشتراكاتي" : "My subscriptions"} columns={[{ key: "status", label: lang === "ar" ? "الحالة" : "Status" }, { key: "codesIssued", label: lang === "ar" ? "المصدر" : "Issued" }, { key: "planCodesCount", label: lang === "ar" ? "الحد" : "Allowance" }, { key: "endsAt", label: lang === "ar" ? "النهاية" : "Ends" }]} />
-    </div>
+    <Screen lede={tr("باقات الأكواد السنوية. الدفع يتم عبر البوابة.", "Yearly code plans. Payment happens through the gateway.")}>
+      {url ? <Alert tone="info" title={tr("رابط الدفع جاهز", "Payment link ready")}><a href={url} className="link" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>{tr("افتح صفحة الدفع", "Open the payment page")}<IconExternalLink size={14} /></a> <span dir="ltr" style={{ display: "block", marginTop: 4, opacity: 0.8 }}>{url}</span></Alert> : null}
+      {plans === null ? <CardSkeleton count={3} /> : plans.length === 0 ? <Card><EmptyState scene="ticket" title={tr("لا توجد باقات متاحة", "No plans available")} /></Card> : (
+        <div className="tiles">
+          {plans.map((plan, index) => (
+            <Card key={plan.id} className={`price-card tone-${tones[index % tones.length]}`} interactive>
+              <span className="stat-ico" style={{ display: "grid", placeItems: "center", width: 46, height: 46, borderRadius: 14, background: "var(--tile-bg)", color: "var(--tile-fg)" }}><IconPackage size={24} /></span>
+              <h3 style={{ fontSize: "var(--fs-xl)" }}>{plan.title}</h3>
+              <div className="price">{Number(plan.priceYearly).toLocaleString(locale)} <small>IQD / {tr("سنة", "year")}</small></div>
+              <ul><li><IconCheck size={16} /><span><span className="num">{plan.codesCount}</span> {tr("كود تفعيل", "activation codes")}</span></li></ul>
+              <Button variant="primary" block busy={paying === plan.id} onClick={async () => {
+                setPaying(plan.id)
+                try {
+                  const result = await api<{ paymentUrl: string }>("/api/teacher/subscriptions", { method: "POST", body: JSON.stringify({ userId: me.ownerId, planId: plan.id }) })
+                  setUrl(result.paymentUrl)
+                } catch (reason) { toast.error(reason instanceof Error ? reason.message : "") } finally { setPaying("") }
+              }}>{tr("الدفع عبر البوابة", "Pay through the gateway")}</Button>
+            </Card>
+          ))}
+        </div>
+      )}
+      <Resource path="/api/teacher/subscriptions" title={tr("اشتراكاتي", "My subscriptions")} heading={tr("اشتراكاتي", "My subscriptions")} columns={[
+        { key: "status", label: tr("الحالة", "Status") },
+        { key: "codesIssued", label: tr("المصدر", "Issued"), render: (row) => typeof row.codesIssued === "number" && typeof row.planCodesCount === "number" ? <Meter used={row.codesIssued} limit={row.planCodesCount} /> : <span className="num">{String(row.codesIssued ?? "—")}</span> },
+        { key: "planCodesCount", label: tr("الحد", "Allowance"), align: "end" },
+        { key: "endsAt", label: tr("النهاية", "Ends") },
+      ]} />
+    </Screen>
   )
 }
+
+/* ---------------- Chat ---------------- */
 
 function Chat() {
-  const { lang } = useI18n()
-  const [rows, setRows] = useState<Row[]>([])
+  const { tr, locale } = useI18n()
+  const [rows, setRows] = useState<Row[] | null>(null)
   useEffect(() => { api<Row[]>("/api/teacher/sessions").then(setRows).catch(() => setRows([])) }, [])
   return (
-    <section className="sheet">
-      <Mast title={lang === "ar" ? "غرف المحادثة" : "Chat rooms"} lede={lang === "ar" ? "كل غرفة مربوطة بالجلسة وبيئة التشغيل. بناء التطوير لا يكتب في غرف الإنتاج." : "Each room is bound to its session and environment. A development build does not write into production rooms."} />
-      {rows.map((row) => (
-        <Link key={row.id} className="record" to={`/meetings/${row.id}`}>
-          <span>{row.startsAt || row.id}{row.durationMinutes ? ` · ${row.durationMinutes}` : ""}</span>
-          <StatusText value={String(row.status ?? "")} lang={lang} />
-        </Link>
-      ))}
-    </section>
+    <Screen title={tr("غرف المحادثة", "Chat rooms")} lede={tr("كل غرفة مربوطة بالجلسة وبيئة التشغيل. بناء التطوير لا يكتب في غرف الإنتاج.", "Each room is bound to its session and environment. A development build does not write into production rooms.")}>
+      <Card>
+        {rows === null ? <div className="card-body"><Skeleton lines={4} /></div> : rows.length === 0 ? <EmptyState scene="live" title={tr("لا توجد غرف بعد", "No rooms yet")} hint={tr("كل حصة مجدولة تفتح غرفة محادثة.", "Every scheduled class opens a chat room.")} /> : (
+          <div className="list">
+            {rows.map((row) => (
+              <Link key={row.id} className="list-item" to={`/meetings/${row.id}`}>
+                <span className="index-badge tone-sky"><IconMessages size={17} /></span>
+                <div className="li-main"><strong className="num">{row.startsAt ? formatDate(row.startsAt, locale, true) : row.id}</strong>{row.durationMinutes ? <small><span className="num">{row.durationMinutes}</span> {tr("دقيقة", "min")}</small> : null}</div>
+                <StatusBadge value={row.status} />
+                <IconArrowRight size={18} className="flip-rtl" color="var(--ink-400)" />
+              </Link>
+            ))}
+          </div>
+        )}
+      </Card>
+    </Screen>
   )
 }
 
-function Profile() {
-  const { lang } = useI18n()
+/* ---------------- Profile ---------------- */
+
+function Profile({ me }: { me: SessionUser }) {
+  const { tr } = useI18n()
   const [form, setForm] = useState({ firstName: "", lastName: "", address: "", description: "" })
-  const [message, setMessage] = useState("")
-  useEffect(() => { api<typeof form>("/api/teacher/profile").then((user) => setForm({ firstName: user.firstName ?? "", lastName: user.lastName ?? "", address: user.address ?? "", description: user.description ?? "" })) }, [])
+  const [loaded, setLoaded] = useState(false)
+  const { busy, run } = useAction()
+  useEffect(() => { api<typeof form>("/api/teacher/profile").then((user) => { setForm({ firstName: user.firstName ?? "", lastName: user.lastName ?? "", address: user.address ?? "", description: user.description ?? "" }); setLoaded(true) }).catch(() => setLoaded(true)) }, [])
   return (
-    <form className="sheet stack" style={{ maxWidth: 640 }} onSubmit={async (event) => { event.preventDefault(); await api("/api/teacher/profile", { method: "PUT", body: JSON.stringify(form) }); setMessage(lang === "ar" ? "تم الحفظ" : "Saved") }}>
-      <Mast title={lang === "ar" ? "الملف" : "Profile"} />
-      <Field label={lang === "ar" ? "الاسم" : "First"} value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} />
-      <Field label={lang === "ar" ? "اللقب" : "Last"} value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} />
-      <Field label={lang === "ar" ? "العنوان" : "Address"} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-      <Area label={lang === "ar" ? "الوصف" : "Description"} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-      <button className="btn" type="submit">{lang === "ar" ? "حفظ" : "Save"}</button>
-      {message ? <Callout tone="ok">{message}</Callout> : null}
-    </form>
+    <Screen lede={tr("بياناتك كما يراها الطلاب.", "Your details as students see them.")}>
+      <div className="with-aside">
+        <Card as="form" onSubmit={async (event) => {
+          const target = event.currentTarget
+          if (await run(() => api("/api/teacher/profile", { method: "PUT", body: JSON.stringify(form) }), tr("تم الحفظ", "Saved"))) celebrate(target)
+        }}>
+          <CardHead title={tr("البيانات الشخصية", "Personal details")} />
+          <div className="card-body">
+            {!loaded ? <Skeleton lines={4} /> : (
+              <div className="form">
+                <Fields two>
+                  <TextField label={tr("الاسم", "First")} value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} />
+                  <TextField label={tr("اللقب", "Last")} value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} />
+                </Fields>
+                <TextField label={tr("العنوان", "Address")} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} />
+                <TextArea label={tr("الوصف", "Description")} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+              </div>
+            )}
+          </div>
+          <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" icon={IconDeviceFloppy} busy={busy}>{tr("حفظ", "Save")}</Button></div>
+        </Card>
+        <aside>
+          <Card pad>
+            <div style={{ display: "grid", justifyItems: "center", gap: 10, textAlign: "center" }}>
+              <Avatar name={[form.firstName, form.lastName].join(" ").trim() || me.name} size="xl" tone="green" />
+              <h2 style={{ fontSize: "var(--fs-xl)" }}>{[form.firstName, form.lastName].join(" ").trim() || me.name}</h2>
+              <span dir="ltr" className="text-3">{me.phone}</span>
+              {me.approved === undefined || me.approved === null ? null : <Badge tone={me.approved ? "ok" : "wait"}>{me.approved ? tr("معتمد", "Approved") : tr("بانتظار الاعتماد", "Awaiting approval")}</Badge>}
+              <p className="text-3" style={{ display: "flex", alignItems: "center", gap: 6 }}><IconLock size={14} />{tr("الهاتف لا يُعدّل من هنا", "The phone number is not edited here")}</p>
+            </div>
+          </Card>
+        </aside>
+      </div>
+    </Screen>
   )
 }

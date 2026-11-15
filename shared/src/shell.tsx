@@ -1,154 +1,301 @@
-import { useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { NavLink, useLocation, useNavigate } from "react-router"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
-import { setToken } from "./api"
+import { IconChevronLeft, IconChevronRight, IconCommand, IconDotsCircleHorizontal, IconLanguage, IconLogout, IconMenu2, IconPhone, IconSearch, IconX } from "@tabler/icons-react"
+import { setToken, type SessionUser } from "./api"
+import { AuthScene, Mark, Sprout } from "./art"
+import { appConfig } from "./config"
 import { useI18n } from "./i18n"
+import { routeVisual } from "./icons"
+import { Avatar, Button, IconButton, PageCtx } from "./ui"
+import { TextField } from "./form"
 
 export type NavItem = { to: string; ar: string; en: string; group?: string }
 
-const strokes: Record<string, string> = {
-  home: "M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-5H10v5H5a1 1 0 0 1-1-1z",
-  people: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm8 1a2.5 2.5 0 1 0 0-5M3 19c.5-2.5 2.4-4 5-4s4.5 1.5 5 4M14 15c2.2 0 3.8 1.2 4.3 3",
-  book: "M5 5.5A2.5 2.5 0 0 1 7.5 3H19v16H7.5A2.5 2.5 0 0 0 5 21.5zM5 5.5V21",
-  live: "M4 7h10v10H4zM14 10.5 20 7v10l-6-3.5",
-  coins: "M12 4c4 0 7 1.2 7 3s-3 3-7 3-7-1.2-7-3 3-3 7-3Zm7 6c0 1.8-3 3-7 3s-7-1.2-7-3M5 15c0 1.8 3 3 7 3s7-1.2 7-3",
-  note: "M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5",
-  gear: "M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM4 12h2M18 12h2M12 4v2M12 18v2M6.4 6.4l1.4 1.4M16.2 16.2l1.4 1.4M17.6 6.4l-1.4 1.4M7.8 16.2l-1.4 1.4",
+function groupLabel(group: string | undefined, lang: string) {
+  if (!group) return ""
+  return group.includes("|") ? (lang === "ar" ? group.split("|")[0] : group.split("|")[1]) : group
 }
 
-function iconFor(to: string) {
-  if (to === "/" || to.endsWith("home")) return "home"
-  if (/teacher|student|employee|assistant|group/.test(to)) return "people"
-  if (/course|summar|exam|subject|grade|section|domain|guide|faq|ad/.test(to)) return "book"
-  if (/session|classroom|meeting|chat|hour|pool/.test(to)) return "live"
-  if (/plan|subscription|invoice|code|report/.test(to)) return "coins"
-  if (/setting|parameter|profile|notif/.test(to)) return "gear"
-  return "note"
-}
-
-function Glyph({ name }: { name: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={strokes[name] ?? strokes.note} strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-export function Mark() {
-  return (
-    <svg className="mark-svg" viewBox="0 0 36 36" aria-hidden="true">
-      <rect width="36" height="36" rx="11" fill="#3d45c6" />
-      <path d="M10 12h16M18 12v14" stroke="#f5f7fb" strokeWidth="2.2" strokeLinecap="round" />
-      <circle cx="26" cy="26" r="2.4" fill="#e7b089" />
-    </svg>
-  )
-}
-
-export function Shell({ title, items, children }: { title: string; items: NavItem[]; children: React.ReactNode }) {
-  const { t, lang, toggle } = useI18n()
+export function Shell({ title, items, user, children }: { title: string; items: NavItem[]; user?: SessionUser | null; children: ReactNode }) {
+  const { t, lang, toggle, dir } = useI18n()
   const [open, setOpen] = useState(false)
+  const [palette, setPalette] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
   const reduce = useReducedMotion()
   const room = location.pathname.includes("/meetings/")
+  const exact = items.find((item) => item.to === location.pathname)
+  const nested = items.filter((item) => item.to !== "/" && location.pathname.startsWith(item.to)).sort((a, b) => b.to.length - a.to.length)[0]
+  const current = exact ?? nested
+  const pageLabel = current ? (lang === "ar" ? current.ar : current.en) : title
+  const Sep = dir === "rtl" ? IconChevronLeft : IconChevronRight
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4)
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette(true) }
+    }
+    window.addEventListener("scroll", onScroll, { passive: true })
+    window.addEventListener("keydown", onKey)
+    return () => { window.removeEventListener("scroll", onScroll); window.removeEventListener("keydown", onKey) }
+  }, [])
+  useEffect(() => { setOpen(false); window.scrollTo({ top: 0 }) }, [location.pathname])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false) }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [open])
+
   let lastGroup = ""
+  const tabItems = items.slice(0, 4)
+  const signOut = () => { setToken(""); navigate("/login") }
+
   return (
-    <div className="tovi-app">
-      {open ? <button className="scrim" aria-label={t.close} onClick={() => setOpen(false)} /> : null}
-      <aside className={open ? "tovi-side open" : "tovi-side"}>
-        <div className="brand">
-          <Mark />
-          <div><strong>{t.brand}</strong><span>{title}</span></div>
+    <div className="app" data-app={appConfig.kind}>
+      <a href="#main" className="sr-only">{pageLabel}</a>
+      {open ? <motion.button className="scrim" aria-label={t.close} onClick={() => setOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} /> : null}
+      <aside className={open ? "side open" : "side"} aria-label={t.menu}>
+        <div className="side-brand">
+          <Mark size={42} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <strong>{t.brand}</strong>
+            <small>{title}</small>
+          </div>
+          <span className="menu-btn"><IconButton icon={IconX} label={t.close} onClick={() => setOpen(false)} /></span>
         </div>
-        <div className="side-scroll">
+        <button type="button" className="side-jump" onClick={() => setPalette(true)}>
+          <IconSearch size={17} aria-hidden="true" />
+          {t.menuSearch}
+          <kbd><IconCommand size={11} style={{ display: "inline", verticalAlign: "-1px" }} />K</kbd>
+        </button>
+        <nav className="side-nav">
           {items.map((item) => {
-            const groupLabel = item.group?.includes("|") ? (lang === "ar" ? item.group.split("|")[0] : item.group.split("|")[1]) : item.group
-            const group = groupLabel && item.group !== lastGroup ? groupLabel : ""
+            const label = groupLabel(item.group, lang)
+            const header = label && item.group !== lastGroup ? label : ""
             if (item.group) lastGroup = item.group
-            const label = lang === "ar" ? item.ar : item.en
+            const { Icon: Glyph, tone } = routeVisual(item.to)
             return (
               <div key={item.to}>
-                {group ? <div className="nav-group">{group}</div> : null}
-                <NavLink className={({ isActive }) => isActive ? "nav-link active" : "nav-link"} to={item.to} end={item.to === "/"} onClick={() => setOpen(false)}>
-                  <Glyph name={iconFor(item.to)} />
-                  {label}
+                {header ? <div className="nav-group">{header}</div> : null}
+                <NavLink className={({ isActive }) => `nav-link tone-${tone}${isActive ? " active" : ""}`} to={item.to} end={item.to === "/"}>
+                  <span className="nav-ico" aria-hidden="true"><Glyph size={19} stroke={1.9} /></span>
+                  {lang === "ar" ? item.ar : item.en}
                 </NavLink>
               </div>
             )
           })}
-        </div>
-        <div className="side-foot">
-          <button className="lang" type="button" onClick={toggle}>{t.language}</button>
-          <button className="ghost" type="button" onClick={() => { setToken(""); navigate("/login") }}>{t.logout}</button>
-        </div>
+        </nav>
+        {appConfig.kind === "teacher" ? (
+          <div className="side-foot" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Sprout className="side-sprout" mood="wave" />
+            <small style={{ color: "var(--text-3)", fontSize: 12, lineHeight: 1.4 }}>{lang === "ar" ? "استوديو المحتوى" : "Content studio"}</small>
+          </div>
+        ) : null}
       </aside>
-      <div className="tovi-main">
-        <header className="tovi-top">
-          <button className="menu-btn ghost" type="button" onClick={() => setOpen(true)}>{t.menu}</button>
-          <span className="top-kicker">{title}</span>
+
+      <div className="main">
+        <header className={scrolled ? "top scrolled" : "top"}>
+          <span className="menu-btn"><IconButton icon={IconMenu2} label={t.menu} onClick={() => setOpen(true)} outlined /></span>
+          <nav className="crumbs" aria-label="breadcrumb">
+            <span className="crumb-root">{title}</span>
+            <Sep size={14} className="crumb-sep" aria-hidden="true" />
+            <strong aria-current="page">{pageLabel}</strong>
+          </nav>
           <div className="top-actions">
-            <button className="lang" type="button" onClick={toggle}>{t.language}</button>
+            <IconButton icon={IconSearch} label={t.menuSearch} onClick={() => setPalette(true)} />
+            <IconButton icon={IconLanguage} label={t.language} onClick={toggle} />
+            <ProfileMenu user={user} title={title} onSignOut={signOut} />
           </div>
         </header>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={location.pathname}
-            className={room ? "tovi-content room" : "tovi-content"}
-            initial={reduce ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduce ? undefined : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          >
-            {children}
-          </motion.div>
-        </AnimatePresence>
+        <PageCtx.Provider value={current ? { to: current.to, label: pageLabel } : { to: location.pathname, label: pageLabel }}>
+          <AnimatePresence mode="wait">
+            <motion.main
+              id="main"
+              key={location.pathname}
+              className={room ? "content room" : "content"}
+              initial={reduce ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? undefined : { opacity: 0, y: -6 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {children}
+            </motion.main>
+          </AnimatePresence>
+        </PageCtx.Provider>
       </div>
+
+      <nav className="tabbar" aria-label={t.menu}>
+        {tabItems.map((item) => {
+          const { Icon: Glyph } = routeVisual(item.to)
+          return (
+            <NavLink key={item.to} to={item.to} end={item.to === "/"} aria-label={lang === "ar" ? item.ar : item.en} className={({ isActive }) => (isActive ? "active" : "")}>
+              <Glyph size={22} stroke={1.9} aria-hidden="true" />
+              <span>{lang === "ar" ? item.ar : item.en}</span>
+            </NavLink>
+          )
+        })}
+        {items.length > 4 ? (
+          <button type="button" aria-label={t.more} onClick={() => setOpen(true)}>
+            <IconDotsCircleHorizontal size={22} stroke={1.9} aria-hidden="true" />
+            <span>{t.more}</span>
+          </button>
+        ) : null}
+      </nav>
+
+      <Palette open={palette} onClose={() => setPalette(false)} items={items} />
     </div>
   )
 }
 
-export function AuthLayout({ title, children }: { title: string; children: React.ReactNode }) {
+function ProfileMenu({ user, title, onSignOut }: { user?: SessionUser | null; title: string; onSignOut: () => void }) {
   const { t, toggle } = useI18n()
+  const [open, setOpen] = useState(false)
+  const wrap = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent) => { if (!wrap.current?.contains(event.target as Node)) setOpen(false) }
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false) }
+    document.addEventListener("mousedown", close)
+    document.addEventListener("keydown", key)
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", key) }
+  }, [open])
+  const name = user?.name || user?.instituteName || title
   return (
-    <div className="auth">
-      <div className="auth-stage">
-        <main className="auth-card">
-          <div className="auth-head">
-            <Mark />
-            <button className="lang" type="button" onClick={toggle}>{t.language}</button>
-          </div>
-          <p className="auth-brand">{t.brand}</p>
-          <h1>{title}</h1>
-          <p className="lede">{t.tagline}</p>
-          {children}
-        </main>
-      </div>
+    <div className="menu-wrap" ref={wrap}>
+      <button type="button" className="profile-btn" aria-label={`${name} · ${t.account}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Avatar name={name} />
+        <span className="who"><strong>{name}</strong><small>{title}</small></span>
+      </button>
+      <AnimatePresence>
+        {open ? (
+          <motion.div className="pop down end menu-pop" role="menu" initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.15 }}>
+            <div className="menu-head">
+              <strong>{name}</strong>
+              {user?.phone ? <small style={{ display: "flex", gap: 4, alignItems: "center" }}><IconPhone size={13} aria-hidden="true" /><span dir="ltr">{user.phone}</span></small> : <small>{title}</small>}
+            </div>
+            <button type="button" role="menuitem" className="opt" onClick={() => { toggle(); setOpen(false) }}><IconLanguage size={18} aria-hidden="true" />{t.language}</button>
+            <button type="button" role="menuitem" className="opt danger" onClick={onSignOut}><IconLogout size={18} aria-hidden="true" className="flip-rtl" />{t.logout}</button>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </div>
   )
 }
 
-export function LoginCard({ title, onSubmit, extra }: { title: string; onSubmit: (phone: string, password: string) => Promise<void>; extra?: React.ReactNode }) {
-  const { t } = useI18n()
+/** Keyboard page switcher. It only navigates between pages this person can already see. */
+function Palette({ open, onClose, items }: { open: boolean; onClose: () => void; items: NavItem[] }) {
+  const { t, lang } = useI18n()
+  const navigate = useNavigate()
+  const [query, setQuery] = useState("")
+  const [hot, setHot] = useState(0)
+  const results = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return needle ? items.filter((item) => item.ar.includes(needle) || item.en.toLowerCase().includes(needle)) : items
+  }, [items, query])
+  useEffect(() => { if (open) { setQuery(""); setHot(0) } }, [open])
+  const go = (to: string) => { onClose(); navigate(to) }
+  return (
+    <AnimatePresence>
+      {open ? (
+        <div className="dlg-layer" onKeyDown={(event) => {
+          if (event.key === "Escape") onClose()
+          if (event.key === "ArrowDown") { event.preventDefault(); setHot((h) => Math.min(results.length - 1, h + 1)) }
+          if (event.key === "ArrowUp") { event.preventDefault(); setHot((h) => Math.max(0, h - 1)) }
+          if (event.key === "Enter" && results[hot]) go(results[hot].to)
+        }}>
+          <motion.div className="dlg-back" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
+          <motion.div className="palette" role="dialog" aria-modal="true" aria-label={t.menuSearch} initial={{ opacity: 0, y: -12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.18 }}>
+            <div className="ctl">
+              <IconSearch size={20} aria-hidden="true" />
+              <input autoFocus value={query} placeholder={t.jumpHint} aria-label={t.menuSearch} onChange={(event) => { setQuery(event.target.value); setHot(0) }} />
+              <kbd style={{ fontSize: 11, color: "var(--text-3)", border: "1px solid var(--line)", borderRadius: 6, padding: "1px 6px" }}>Esc</kbd>
+            </div>
+            <div className="list" role="listbox">
+              {results.length === 0 ? <div className="pop-empty">{t.noPages}</div> : results.map((item, index) => {
+                const { Icon: Glyph, tone } = routeVisual(item.to)
+                return (
+                  <button key={item.to} type="button" role="option" aria-selected={hot === index} className={hot === index ? "opt hot" : "opt"} onMouseEnter={() => setHot(index)} onClick={() => go(item.to)}>
+                    <span className={`nav-ico tone-${tone}`} aria-hidden="true"><Glyph size={18} stroke={1.9} /></span>
+                    {lang === "ar" ? item.ar : item.en}
+                    <small>{groupLabel(item.group, lang)}</small>
+                  </button>
+                )
+              })}
+            </div>
+          </motion.div>
+        </div>
+      ) : null}
+    </AnimatePresence>
+  )
+}
+
+/* ---------------- Sign-in screens ---------------- */
+
+export function AuthLayout({ title, lede, children, wide }: { title: string; lede?: string; children: ReactNode; wide?: boolean }) {
+  const { t, toggle, lang } = useI18n()
+  const heading = appConfig.kind === "admin"
+    ? (lang === "ar" ? "مركز قيادة الأكاديمية" : "The academy command center")
+    : appConfig.kind === "teacher"
+      ? (lang === "ar" ? "استوديو تصنع فيه دروسك" : "A studio for your lessons")
+      : (lang === "ar" ? "مساحة عمل معهدك" : "Your institute workspace")
+  return (
+    <div className="auth" data-app={appConfig.kind}>
+      <aside className="auth-art" aria-hidden="true">
+        <div className="auth-brand"><Mark size={44} />{t.brand}</div>
+        {appConfig.kind === "teacher" ? <Sprout className="scene" mood="wave" /> : <AuthScene />}
+        <div>
+          <h2>{heading}</h2>
+          <p>{t.tagline}</p>
+        </div>
+      </aside>
+      <main className="auth-panel">
+        <div className="auth-top">
+          <span className="auth-mobile-brand"><Mark size={34} />{t.brand}</span>
+          <Button variant="ghost" size="sm" icon={IconLanguage} onClick={toggle}>{t.language}</Button>
+        </div>
+        <div className={wide ? "auth-form wide" : "auth-form"}>
+          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} style={{ display: "grid", gap: 6 }}>
+            <h1>{title}</h1>
+            <p className="lede">{lede ?? t.tagline}</p>
+          </motion.div>
+          {children}
+        </div>
+      </main>
+    </div>
+  )
+}
+
+export function LoginCard({ title, onSubmit, extra }: { title: string; onSubmit: (phone: string, password: string) => Promise<void>; extra?: ReactNode }) {
+  const { t, lang } = useI18n()
   const [phone, setPhone] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
   return (
-    <AuthLayout title={title}>
-      <form onSubmit={async (event) => {
+    <AuthLayout title={title} lede={lang === "ar" ? "ادخل برقم هاتفك وكلمة المرور." : "Sign in with your phone number and password."}>
+      <form className="form" onSubmit={async (event) => {
         event.preventDefault()
         setError("")
-        try { await onSubmit(phone, password) } catch (reason) { setError(reason instanceof Error ? reason.message : t.error) }
+        setBusy(true)
+        try { await onSubmit(phone, password) } catch (reason) { setError(reason instanceof Error ? reason.message : t.error) } finally { setBusy(false) }
       }}>
-        <label className="field">{t.phone}
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="username" inputMode="tel" />
-        </label>
-        <label className="field">{t.password}
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-        </label>
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
-        <button className="btn" type="submit">{t.login}</button>
+        <TextField label={t.phone} icon={IconPhone} value={phone} onChange={(event) => setPhone(event.target.value)} autoComplete="username" inputMode="tel" dir="ltr" placeholder="07XXXXXXXXX" />
+        <TextField label={t.password} type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" error={error || undefined} />
+        <Button variant="primary" size="lg" type="submit" block busy={busy}>{t.login}</Button>
         {extra}
       </form>
     </AuthLayout>
+  )
+}
+
+export function Boot() {
+  const { t } = useI18n()
+  return (
+    <div className="boot" role="status" aria-label={t.loading} data-app={appConfig.kind}>
+      <span className="boot-mark"><Mark size={64} /></span>
+    </div>
   )
 }
