@@ -4,18 +4,19 @@ import { AnimatePresence, motion } from "framer-motion"
 import {
   IconAlertTriangle, IconArrowDown, IconArrowRight, IconArrowUp, IconBolt, IconCalendarPlus, IconChalkboard, IconCheck, IconChevronDown,
   IconClipboardCheck, IconClockHour4, IconCreditCard, IconDeviceFloppy, IconDownload, IconExternalLink, IconHourglass, IconLock, IconMessages,
-  IconMovie, IconNotes, IconPackage, IconPlus, IconPresentation, IconQuestionMark, IconSchool, IconTicket, IconTrash, IconUserPlus, IconUsersGroup, IconVideo, IconX,
+  IconMovie, IconNotes, IconPencil, IconPhoto, IconPackage, IconPlus, IconPresentation, IconQuestionMark, IconSchool, IconTicket, IconTrash, IconUserPlus, IconUsersGroup, IconVideo, IconX,
 } from "@tabler/icons-react"
-import { api, download, setToken, type SessionUser } from "../shared/src/api"
+import { api, download, fileUrl, setToken, type SessionUser } from "../shared/src/api"
 import { Sprout } from "../shared/src/art"
-import { ChoiceChips, DateTimeField, FormSection, Fields, PermissionPicker, Segmented, Select, TextArea, TextField } from "../shared/src/form"
+import { ChoiceChips, DateTimeField, FileDrop, FormSection, Fields, PermissionPicker, Segmented, Select, TextArea, TextField } from "../shared/src/form"
 import { useI18n } from "../shared/src/i18n"
 import { Meeting } from "../shared/src/meeting"
 import { teacherPermissions } from "../shared/src/permissions"
+import { PaymentsPaused, usePaymentsOnline } from "../shared/src/plans"
 import { Resource } from "../shared/src/resource"
 import { Boot, LoginCard, Shell, type NavItem } from "../shared/src/shell"
 import {
-  ActionMenu, Alert, Avatar, Badge, Button, ButtonLink, Card, CardHead, CardSkeleton, ConfirmDialog, CoverTiles, Dialog, EmptyState, ErrorState,
+  ActionMenu, Alert, Avatar, Badge, Button, ButtonLink, Card, CardHead, CardSkeleton, ConfirmDialog, CoverImage, CoverTiles, Dialog, EmptyState, ErrorState,
   IconButton, Meter, PageHeader, Skeleton, StatCard, StatusBadge, celebrate, enumText, formatDate, useAction, useToast,
 } from "../shared/src/ui"
 
@@ -146,34 +147,79 @@ function Home({ me, items }: { me: SessionUser; items: NavItem[] }) {
 
 /* ---------------- Courses ---------------- */
 
+type Catalog = { subjects: Row[]; grades: Row[]; sections: Row[] }
+
+function useCatalog() {
+  const [catalog, setCatalog] = useState<Catalog>({ subjects: [], grades: [], sections: [] })
+  useEffect(() => { api<Catalog>("/api/teacher/catalog").then(setCatalog).catch(() => undefined) }, [])
+  return catalog
+}
+
+type CourseForm = { title: string; description: string; subjectId: string; gradeId: string; sectionId: string }
+const emptyCourse: CourseForm = { title: "", description: "", subjectId: "", gradeId: "", sectionId: "" }
+
+function CourseFields({ catalog, value, onChange, withCover }: { catalog: Catalog; value: CourseForm; onChange: (next: Partial<CourseForm>) => void; withCover?: boolean }) {
+  const { tr } = useI18n()
+  const options = (rows: Row[]) => [{ value: "", label: "—" }, ...rows.map((row) => ({ value: row.id, label: row.name }))]
+  return (
+    <div className="form">
+      <FormSection step={1} title={tr("الأساسيات", "Basics")} sub={tr("اسم الدورة ووصف يظهر للطالب في التطبيق", "The name and the description students see in the app")}>
+        <TextField label={tr("عنوان الدورة", "Course title")} value={value.title} onChange={(event) => onChange({ title: event.target.value })} placeholder={tr("مثال: الفيزياء للسادس العلمي", "e.g. Physics, grade 12")} />
+        <TextArea label={tr("وصف الدورة", "Description")} optional rows={4} value={value.description} onChange={(event) => onChange({ description: event.target.value })} />
+      </FormSection>
+      <FormSection step={2} title={tr("التصنيف", "Classification")} sub={tr("حتى تظهر الدورة للطلاب المناسبين", "So the right students find the course")}>
+        <Fields>
+          <Select label={tr("المادة", "Subject")} value={value.subjectId} onChange={(next) => onChange({ subjectId: next })} options={options(catalog.subjects)} />
+          <Select label={tr("المرحلة", "Grade")} value={value.gradeId} onChange={(next) => onChange({ gradeId: next })} options={options(catalog.grades)} />
+          <Select label={tr("الفرع", "Section")} value={value.sectionId} onChange={(next) => onChange({ sectionId: next })} options={options(catalog.sections)} />
+        </Fields>
+      </FormSection>
+      {withCover ? (
+        <FormSection step={3} title={tr("غلاف الدورة", "Cover")} sub={tr("صورة تظهر على بطاقة الدورة في التطبيق", "The picture on the course card in the app")}>
+          <FileDrop label={tr("صورة الغلاف", "Cover image")} name="cover" accept="image/png,image/jpeg,image/webp" hint={tr("PNG أو JPEG أو WEBP، يفضّل بنسبة 16:9", "PNG, JPEG or WEBP, 16:9 works best")} />
+        </FormSection>
+      ) : null}
+    </div>
+  )
+}
+
 function Courses() {
   const { tr } = useI18n()
-  const [title, setTitle] = useState("")
+  const [form, setForm] = useState<CourseForm>(emptyCourse)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState("")
   const [tick, setTick] = useState(0)
   const [busy, setBusy] = useState(false)
+  const catalog = useCatalog()
+  const navigate = useNavigate()
   const toast = useToast()
   const create = <Button variant="primary" icon={IconPlus} onClick={() => { setError(""); setOpen(true) }}>{tr("دورة جديدة", "New course")}</Button>
   return (
-    <Screen lede={tr("أنشئ الدورة ثم افتحها لترتيب الفصول والدروس.", "Create a course, then open it to arrange chapters and lessons.")} actions={create}>
+    <Screen lede={tr("أنشئ الدورة بغلافها ووصفها، ثم افتحها لترتيب الفصول والدروس.", "Create a course with its cover and description, then open it to arrange chapters and lessons.")} actions={create}>
       <CourseList tick={tick} action={create} />
-      <Dialog open={open} onClose={() => setOpen(false)} title={tr("دورة جديدة", "New course")} sub={tr("ابدأ بالعنوان، والمحتوى يُضاف داخل الدورة.", "Start with a title. Content is added inside the course.")} icon={IconPresentation} tone="green" busy={busy}
+      <Dialog open={open} onClose={() => setOpen(false)} title={tr("دورة جديدة", "New course")} sub={tr("تُحفظ كلها دفعة واحدة، وتقدر تعدّلها بعدين.", "Saved in one go. You can edit it later.")} icon={IconPresentation} tone="green" size="lg" busy={busy}
         onSubmit={async (event) => {
           event.preventDefault()
+          const data = new FormData(event.currentTarget)
           setError("")
+          if (!form.title.trim()) { setError(tr("اكتب عنوان الدورة", "Write the course title")); return }
           setBusy(true)
           try {
-            await api("/api/teacher/courses", { method: "POST", body: JSON.stringify({ title }) })
-            setTitle(""); setTick((value) => value + 1); setOpen(false)
+            const created = await api<{ id: string }>("/api/teacher/courses", { method: "POST", body: JSON.stringify({ title: form.title.trim(), description: form.description || null, subjectId: form.subjectId || null, gradeId: form.gradeId || null, sectionId: form.sectionId || null }) })
+            const cover = data.get("cover")
+            if (cover instanceof File && cover.size > 0) {
+              const upload = new FormData()
+              upload.set("cover", cover)
+              await api(`/api/teacher/courses/${created.id}/cover`, { method: "POST", body: upload }).catch(() => toast.error(tr("أُنشئت الدورة لكن تعذّر رفع الغلاف", "Course created but the cover upload failed")))
+            }
+            setForm(emptyCourse); setTick((value) => value + 1); setOpen(false)
             toast.success(tr("أُنشئت الدورة", "Course created")); celebrate()
+            navigate(`/courses/${created.id}`)
           } catch (reason) { setError(reason instanceof Error ? reason.message : "") } finally { setBusy(false) }
         }}
-        footer={<><Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={busy}>{tr("إنشاء", "Create")}</Button></>}>
-        <div className="form">
-          {error ? <Alert tone="bad">{error}</Alert> : null}
-          <TextField label={tr("عنوان الدورة", "Course title")} value={title} onChange={(event) => setTitle(event.target.value)} />
-        </div>
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={busy}>{tr("إنشاء الدورة", "Create course")}</Button></>}>
+        {error ? <Alert tone="bad">{error}</Alert> : null}
+        <CourseFields catalog={catalog} value={form} onChange={(next) => setForm({ ...form, ...next })} withCover />
       </Dialog>
     </Screen>
   )
@@ -184,7 +230,60 @@ function CourseList({ tick = 0, action }: { tick?: number; action?: ReactNode })
   const [rows, setRows] = useState<Row[] | null>(null)
   useEffect(() => { api<{ items: Row[] }>("/api/teacher/courses").then((page) => setRows(page.items ?? [])).catch(() => setRows([])) }, [tick])
   if (rows === null) return <div className="tiles">{Array.from({ length: 4 }).map((_, i) => <Card key={i} pad><Skeleton lines={2} block /></Card>)}</div>
-  return <CoverTiles rows={rows.map((row) => ({ id: row.id, title: row.title }))} href={(id) => `/courses/${id}`} emptyTitle={tr("لا توجد دورات بعد", "No courses yet")} emptyHint={tr("دورتك الأولى تبدأ بعنوان.", "Your first course starts with a title.")} emptyAction={action} />
+  return <CoverTiles rows={rows.map((row) => ({ id: row.id, title: row.title, image: fileUrl(row.coverFileId), meta: row.description ? String(row.description).slice(0, 70) : undefined }))} href={(id) => `/courses/${id}`} emptyTitle={tr("لا توجد دورات بعد", "No courses yet")} emptyHint={tr("دورتك الأولى تبدأ بعنوان وغلاف.", "Your first course starts with a title and a cover.")} emptyAction={action} />
+}
+
+type CourseInfo = { id: string; title: string; description: string | null; subjectId: string | null; gradeId: string | null; sectionId: string | null; coverUrl: string | null; chapters: number; lessons: number; freeLessons: number }
+
+function CourseHead({ id, refresh }: { id: string; refresh: number }) {
+  const { tr } = useI18n()
+  const toast = useToast()
+  const catalog = useCatalog()
+  const [info, setInfo] = useState<CourseInfo | null>(null)
+  const [version, setVersion] = useState(0)
+  const [editing, setEditing] = useState(false)
+  const [form, setForm] = useState<CourseForm>(emptyCourse)
+  const save = useAction()
+  useEffect(() => { api<CourseInfo>(`/api/teacher/courses/${id}`).then(setInfo).catch(() => setInfo(null)) }, [id, version, refresh])
+  async function changeCover(file: File | undefined) {
+    if (!file) return
+    const upload = new FormData()
+    upload.set("cover", file)
+    try { await api(`/api/teacher/courses/${id}/cover`, { method: "POST", body: upload }); setVersion((value) => value + 1); toast.success(tr("تم تحديث الغلاف", "Cover updated")) }
+    catch (reason) { toast.error(reason instanceof Error ? reason.message : "") }
+  }
+  if (!info) return <Card pad><Skeleton lines={3} block /></Card>
+  const names = [catalog.subjects.find((row) => row.id === info.subjectId)?.name, catalog.grades.find((row) => row.id === info.gradeId)?.name, catalog.sections.find((row) => row.id === info.sectionId)?.name].filter(Boolean)
+  return (
+    <Card className="studio-head">
+      <div className="studio-cover">
+        <CoverImage src={info.coverUrl ?? undefined} seed={info.title} />
+        <label className="studio-cover-btn">
+          <IconPhoto size={16} aria-hidden="true" />{tr("تغيير الغلاف", "Change cover")}
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => { changeCover(event.target.files?.[0]); event.target.value = "" }} />
+        </label>
+      </div>
+      <div className="studio-info">
+        <h2>{info.title}</h2>
+        {names.length ? <p className="muted">{names.join(" · ")}</p> : null}
+        <p>{info.description || tr("لا يوجد وصف بعد. أضف وصفاً يشرح للطالب ماذا سيتعلم.", "No description yet. Tell students what they will learn.")}</p>
+        <div className="studio-stats">
+          <Badge plain>{info.chapters} {tr("فصل", "chapters")}</Badge>
+          <Badge plain>{info.lessons} {tr("درس", "lessons")}</Badge>
+          <Badge plain tone="ok">{info.freeLessons} {tr("مجاني", "free")}</Badge>
+        </div>
+        <div><Button variant="primary" size="sm" icon={IconPencil} onClick={() => { setForm({ title: info.title, description: info.description ?? "", subjectId: info.subjectId ?? "", gradeId: info.gradeId ?? "", sectionId: info.sectionId ?? "" }); setEditing(true) }}>{tr("تعديل بيانات الدورة", "Edit course")}</Button></div>
+      </div>
+      <Dialog open={editing} onClose={() => setEditing(false)} title={tr("تعديل الدورة", "Edit course")} icon={IconPencil} tone="green" size="lg" busy={save.busy}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (await save.run(() => api(`/api/teacher/courses/${id}`, { method: "PUT", body: JSON.stringify({ title: form.title, description: form.description, subjectId: form.subjectId || null, gradeId: form.gradeId || null, sectionId: form.sectionId || null }) }), tr("حُفظت التعديلات", "Changes saved"))) { setEditing(false); setVersion((value) => value + 1) }
+        }}
+        footer={<><Button variant="ghost" onClick={() => setEditing(false)} disabled={save.busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={save.busy}>{tr("حفظ", "Save")}</Button></>}>
+        <CourseFields catalog={catalog} value={form} onChange={(next) => setForm({ ...form, ...next })} />
+      </Dialog>
+    </Card>
+  )
 }
 
 function CourseDesk() {
@@ -196,14 +295,16 @@ function CourseDesk() {
   const [remaining, setRemaining] = useState<number | null>(null)
   const [askFormat, setAskFormat] = useState(false)
   const [openChapter, setOpenChapter] = useState<string | null>(null)
+  const [tickHead, setTickHead] = useState(0)
   const toast = useToast()
   const add = useAction()
   const codes = useAction()
-  async function load() { setChapters(await api(`/api/teacher/courses/${id}/chapters`)) }
+  async function load() { setChapters(await api(`/api/teacher/courses/${id}/chapters`)); setTickHead((value) => value + 1) }
   useEffect(() => { load().catch(() => setChapters([])) }, [id])
   return (
     <Screen title={tr("محتوى الدورة", "Course studio")} lede={tr("الفصول والدروس في الاستوديو، وتوزيع الأكواد في الجانب.", "Chapters and lessons stay in the studio. Codes sit beside them.")}
       actions={<ButtonLink to="/courses" variant="ghost" icon={IconPresentation}>{tr("كل الدورات", "All courses")}</ButtonLink>}>
+      <CourseHead id={id} refresh={tickHead} />
       <div className="with-aside">
         <div className="stack">
           <Card as="form" onSubmit={async () => {
@@ -258,8 +359,13 @@ function Chapter({ chapter, index, open, onToggle }: { chapter: Row; index: numb
   const [lessons, setLessons] = useState<Row[]>([])
   const [title, setTitle] = useState("")
   const [video, setVideo] = useState("")
+  const [free, setFree] = useState("paid")
+  const [editing, setEditing] = useState<Row | null>(null)
+  const [draft, setDraft] = useState({ title: "", video: "", free: "paid" })
+  const save = useAction()
   const add = useAction()
   const toast = useToast()
+  useEffect(() => { if (editing) setDraft({ title: editing.title ?? "", video: editing.videoReference ?? "", free: editing.isFree ? "free" : "paid" }) }, [editing])
   async function load() { setLessons(await api(`/api/teacher/chapters/${chapter.id}/lessons`)) }
   useEffect(() => { load().catch(() => setLessons([])) }, [chapter.id])
   async function move(from: number, to: number) {
@@ -284,7 +390,9 @@ function Chapter({ chapter, index, open, onToggle }: { chapter: Row; index: numb
                 <div key={lesson.id} className="list-item">
                   <span className="index-badge">{i + 1}</span>
                   <div className="li-main"><strong>{lesson.title}</strong>{lesson.videoReference ? <small><IconMovie size={13} style={{ display: "inline", verticalAlign: "-2px" }} /> {lesson.videoReference}</small> : null}</div>
+                  <Badge plain tone={lesson.isFree ? "ok" : "wait"}>{lesson.isFree ? tr("مجاني", "Free") : tr("بكود", "Code")}</Badge>
                   <div className="li-actions">
+                    <IconButton icon={IconPencil} size="sm" label={tr("تعديل الدرس", "Edit lesson")} onClick={() => setEditing(lesson)} />
                     <IconButton icon={IconArrowUp} size="sm" label={tr("تقديم", "Move up")} disabled={i === 0} onClick={() => move(i - 1, i)} />
                     <IconButton icon={IconArrowDown} size="sm" label={tr("تأخير", "Move down")} disabled={i === lessons.length - 1} onClick={() => move(i, i + 1)} />
                   </div>
@@ -293,14 +401,28 @@ function Chapter({ chapter, index, open, onToggle }: { chapter: Row; index: numb
             </div>
             <form className="inner" style={{ borderTop: "1px solid var(--line-soft)", background: "var(--surface-2)" }} onSubmit={async (event) => {
               event.preventDefault()
-              if (await add.run(async () => { await api("/api/teacher/lessons", { method: "POST", body: JSON.stringify({ chapterId: chapter.id, title, videoReference: video || null }) }); setTitle(""); setVideo(""); await load() }, tr("أُضيف الدرس", "Lesson added"))) celebrate(event.currentTarget)
+              if (await add.run(async () => { await api("/api/teacher/lessons", { method: "POST", body: JSON.stringify({ chapterId: chapter.id, title, videoReference: video || null, isFree: free === "free" }) }); setTitle(""); setVideo(""); setFree("paid"); await load() }, tr("أُضيف الدرس", "Lesson added"))) celebrate(event.currentTarget)
             }}>
               <div className="inline-add">
                 <TextField label={tr("درس جديد", "New lesson")} value={title} onChange={(event) => setTitle(event.target.value)} />
                 <TextField label={tr("مرجع الفيديو", "Video reference")} optional icon={IconMovie} value={video} onChange={(event) => setVideo(event.target.value)} dir="ltr" />
+                <Segmented label={tr("الوصول", "Access")} value={free} onChange={setFree} options={[{ value: "paid", label: tr("بكود", "With code") }, { value: "free", label: tr("مجاني", "Free") }]} />
                 <div><Button type="submit" icon={IconPlus} busy={add.busy}>{tr("إضافة", "Add")}</Button></div>
               </div>
             </form>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title={tr("تعديل الدرس", "Edit lesson")} icon={IconPencil} tone="green" busy={save.busy}
+              onSubmit={async (event) => {
+                event.preventDefault()
+                if (!editing) return
+                if (await save.run(() => api(`/api/teacher/lessons/${editing.id}`, { method: "PUT", body: JSON.stringify({ title: draft.title, videoReference: draft.video, isFree: draft.free === "free" }) }), tr("حُفظ الدرس", "Lesson saved"))) { setEditing(null); await load() }
+              }}
+              footer={<><Button variant="ghost" onClick={() => setEditing(null)} disabled={save.busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={save.busy}>{tr("حفظ", "Save")}</Button></>}>
+              <div className="form">
+                <TextField label={tr("عنوان الدرس", "Lesson title")} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+                <TextField label={tr("مرجع الفيديو", "Video reference")} optional icon={IconMovie} value={draft.video} onChange={(event) => setDraft({ ...draft, video: event.target.value })} dir="ltr" />
+                <Segmented block label={tr("الوصول", "Access")} value={draft.free} onChange={(value) => setDraft({ ...draft, free: value })} options={[{ value: "paid", label: tr("بكود", "With code") }, { value: "free", label: tr("مجاني", "Free") }]} />
+              </div>
+            </Dialog>
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -594,11 +716,45 @@ function Classrooms() {
           <div className="card-foot"><span className="spacer" /><Button variant="sky" type="submit" busy={redeem.busy}>{tr("تفعيل", "Redeem")}</Button></div>
         </Card>
       </div>
+      <ClassroomCodes key={"cc" + tick} />
       <Resource key={tick} path="/api/teacher/classrooms" title={tr("القاعات", "Classrooms")} heading={tr("قاعاتك", "Your classrooms")} columns={[
         { key: "title", label: tr("العنوان", "Title") },
         { key: "status", label: tr("الحالة", "Status") },
       ]} />
     </Screen>
+  )
+}
+
+function ClassroomCodes() {
+  const { tr } = useI18n()
+  const toast = useToast()
+  const [rooms, setRooms] = useState<Row[]>([])
+  const [roomId, setRoomId] = useState("")
+  const [count, setCount] = useState("10")
+  const [codes, setCodes] = useState<string[]>([])
+  const gen = useAction()
+  useEffect(() => { api<Row[] | { items: Row[] }>("/api/teacher/classrooms").then((data) => setRooms(list(data))).catch(() => setRooms([])) }, [])
+  return (
+    <Card as="form" onSubmit={async () => {
+      if (!roomId) { toast.error(tr("اختر القاعة أولاً", "Pick a classroom first")); return }
+      await gen.run(async () => {
+        const result = await api<{ codes: { code: string }[] }>(`/api/teacher/codes?classroomId=${roomId}`, { method: "POST", body: JSON.stringify({ count: Number(count) }) })
+        setCodes(result.codes.map((row) => row.code))
+      }, tr("تم توليد أكواد القاعة", "Classroom codes generated"))
+    }}>
+      <CardHead title={tr("أكواد دخول الطلاب", "Student access codes")} icon={IconTicket} tone="yellow" sub={tr("الطالب يفعّل الكود في التطبيق فيدخل القاعة وحصصها", "Students redeem the code in the app to join the room and its classes")} />
+      <div className="card-body form">
+        <Select label={tr("القاعة", "Classroom")} value={roomId} onChange={setRoomId} options={[{ value: "", label: "—" }, ...rooms.map((row) => ({ value: row.id, label: row.title || row.id }))]} />
+        <TextField label={tr("عدد الأكواد", "How many codes")} type="number" min={1} max={100} value={count} onChange={(event) => setCount(event.target.value)} />
+        {codes.length ? (
+          <div className="stack">
+            <div className="mono" dir="ltr" style={{ display: "grid", gap: 4 }}>{codes.map((code) => <span key={code}>{code}</span>)}</div>
+            <Button variant="ghost" size="sm" onClick={() => { navigator.clipboard?.writeText(codes.join(String.fromCharCode(10))); toast.success(tr("نُسخت الأكواد", "Codes copied")) }}>{tr("نسخ الكل", "Copy all")}</Button>
+          </div>
+        ) : null}
+      </div>
+      <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" busy={gen.busy}>{tr("توليد", "Generate")}</Button></div>
+    </Card>
   )
 }
 
@@ -641,8 +797,10 @@ function Sessions() {
                   </div>
                   <StatusBadge value={row.status} />
                   <div className="li-actions">
-                    <ButtonLink to={`/meetings/${row.id}`} variant="primary" size="sm" icon={IconVideo}>{tr("دخول الحصة", "Enter meeting")}</ButtonLink>
-                    <ActionMenu actions={[{ label: tr("إلغاء بلا استرجاع", "Cancel, no refund"), icon: IconX, danger: true, onSelect: () => setCancelling(row) }]} />
+                    {/cancel/i.test(String(row.status)) ? null : <>
+                      <ButtonLink to={`/meetings/${row.id}`} variant="primary" size="sm" icon={IconVideo}>{tr("دخول الحصة", "Enter meeting")}</ButtonLink>
+                      <ActionMenu actions={[{ label: tr("إلغاء بلا استرجاع", "Cancel, no refund"), icon: IconX, danger: true, onSelect: () => setCancelling(row) }]} />
+                    </>}
                   </div>
                 </div>
               ))}
@@ -695,11 +853,13 @@ function Plans({ me }: { me: SessionUser }) {
   const [plans, setPlans] = useState<Row[] | null>(null)
   const [url, setUrl] = useState("")
   const [paying, setPaying] = useState("")
+  const online = usePaymentsOnline()
   const toast = useToast()
   useEffect(() => { api<Row[]>("/api/teacher/plans").then(setPlans).catch(() => setPlans([])) }, [])
   const tones = ["green", "sky", "purple", "yellow"]
   return (
     <Screen lede={tr("باقات الأكواد السنوية. الدفع يتم عبر البوابة.", "Yearly code plans. Payment happens through the gateway.")}>
+      {online ? null : <PaymentsPaused />}
       {url ? <Alert tone="info" title={tr("رابط الدفع جاهز", "Payment link ready")}><a href={url} className="link" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>{tr("افتح صفحة الدفع", "Open the payment page")}<IconExternalLink size={14} /></a> <span dir="ltr" style={{ display: "block", marginTop: 4, opacity: 0.8 }}>{url}</span></Alert> : null}
       {plans === null ? <CardSkeleton count={3} /> : plans.length === 0 ? <Card><EmptyState scene="ticket" title={tr("لا توجد باقات متاحة", "No plans available")} /></Card> : (
         <div className="tiles">
@@ -709,7 +869,7 @@ function Plans({ me }: { me: SessionUser }) {
               <h3 style={{ fontSize: "var(--fs-xl)" }}>{plan.title}</h3>
               <div className="price">{Number(plan.priceYearly).toLocaleString(locale)} <small>IQD / {tr("سنة", "year")}</small></div>
               <ul><li><IconCheck size={16} /><span><span className="num">{plan.codesCount}</span> {tr("كود تفعيل", "activation codes")}</span></li></ul>
-              <Button variant="primary" block busy={paying === plan.id} onClick={async () => {
+              <Button variant="primary" block disabled={!online} busy={paying === plan.id} onClick={async () => {
                 setPaying(plan.id)
                 try {
                   const result = await api<{ paymentUrl: string }>("/api/teacher/subscriptions", { method: "POST", body: JSON.stringify({ userId: me.ownerId, planId: plan.id }) })
