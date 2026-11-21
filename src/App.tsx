@@ -685,76 +685,104 @@ function Staff() {
 
 /* ---------------- Classrooms ---------------- */
 
-function Classrooms() {
-  const { tr } = useI18n()
-  const [title, setTitle] = useState("")
-  const [code, setCode] = useState("")
-  const [redeemed, setRedeemed] = useState(false)
-  const [tick, setTick] = useState(0)
-  const open = useAction()
-  const redeem = useAction()
+function Step({ n, done, title, hint, children }: { n: number; done: boolean; title: string; hint: string; children?: ReactNode }) {
   return (
-    <Screen lede={tr("القاعات التي تُجدول فيها حصصك المباشرة، وباقة ساعاتها.", "Rooms for your live classes, and the hour package behind them.")}>
-      <div className="grid-2">
-        <Card as="form" onSubmit={async (event) => {
-          const target = event.currentTarget
-          if (await open.run(async () => { await api("/api/teacher/classrooms", { method: "POST", body: JSON.stringify({ title }) }); setTitle(""); setTick((value) => value + 1) }, tr("فُتحت القاعة", "Classroom opened"))) celebrate(target)
-        }}>
-          <CardHead title={tr("قاعة جديدة", "New classroom")} icon={IconChalkboard} tone="purple" />
-          <div className="card-body"><TextField label={tr("العنوان", "Title")} value={title} onChange={(event) => setTitle(event.target.value)} /></div>
-          <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" icon={IconPlus} busy={open.busy}>{tr("فتح", "Open")}</Button></div>
-        </Card>
-        <Card as="form" onSubmit={async (event) => {
-          const target = event.currentTarget
-          if (await redeem.run(() => api("/api/teacher/hour-packages/redeem", { method: "POST", body: JSON.stringify({ code }) }), tr("تم تفعيل باقة الساعات", "Hour package activated"))) { setRedeemed(true); celebrate(target) }
-        }}>
-          <CardHead title={tr("باقة الساعات", "Hour package")} icon={IconClockHour4} tone="sky" sub={tr("فعّل كود باقة لتشحن ساعات الحصص", "Redeem a package code to add class hours")} />
-          <div className="card-body form">
-            <TextField className="ctl-code" label={tr("كود باقة الساعات", "Hour package code")} icon={IconTicket} value={code} onChange={(event) => setCode(event.target.value)} dir="ltr" placeholder="PKG-XXXX-XXXX" />
-            {redeemed ? <Alert tone="ok">{tr("تم تفعيل باقة الساعات", "Hour package activated")}</Alert> : null}
-          </div>
-          <div className="card-foot"><span className="spacer" /><Button variant="sky" type="submit" busy={redeem.busy}>{tr("تفعيل", "Redeem")}</Button></div>
-        </Card>
-      </div>
-      <ClassroomCodes key={"cc" + tick} />
-      <Resource key={tick} path="/api/teacher/classrooms" title={tr("القاعات", "Classrooms")} heading={tr("قاعاتك", "Your classrooms")} columns={[
-        { key: "title", label: tr("العنوان", "Title") },
-        { key: "status", label: tr("الحالة", "Status") },
-      ]} />
-    </Screen>
+    <div className={done ? "flow-step done" : "flow-step"}>
+      <span className="flow-n" aria-hidden="true">{done ? <IconCheck size={18} /> : n}</span>
+      <div className="flow-body"><strong>{title}</strong><small>{hint}</small>{children}</div>
+    </div>
   )
 }
 
-function ClassroomCodes() {
+function Classrooms() {
   const { tr } = useI18n()
   const toast = useToast()
-  const [rooms, setRooms] = useState<Row[]>([])
-  const [roomId, setRoomId] = useState("")
+  const [hours, setHours] = useState<number | null>(null)
+  const [rooms, setRooms] = useState<Row[] | null>(null)
+  const [code, setCode] = useState("")
+  const [title, setTitle] = useState("")
+  const [openNew, setOpenNew] = useState(false)
+  const [codesFor, setCodesFor] = useState<Row | null>(null)
   const [count, setCount] = useState("10")
-  const [codes, setCodes] = useState<string[]>([])
+  const [made, setMade] = useState<string[]>([])
+  const redeem = useAction()
+  const open = useAction()
   const gen = useAction()
-  useEffect(() => { api<Row[] | { items: Row[] }>("/api/teacher/classrooms").then((data) => setRooms(list(data))).catch(() => setRooms([])) }, [])
+  const loadHours = () => api<{ hourHours: number }>("/api/teacher/home").then((value) => setHours(value.hourHours)).catch(() => setHours(0))
+  const loadRooms = () => api<Row[] | { items: Row[] }>("/api/teacher/classrooms").then((data) => setRooms(list(data))).catch(() => setRooms([]))
+  useEffect(() => { loadHours(); loadRooms() }, [])
+  const hasHours = (hours ?? 0) > 0
+  const hasRooms = (rooms?.length ?? 0) > 0
   return (
-    <Card as="form" onSubmit={async () => {
-      if (!roomId) { toast.error(tr("اختر القاعة أولاً", "Pick a classroom first")); return }
-      await gen.run(async () => {
-        const result = await api<{ codes: { code: string }[] }>(`/api/teacher/codes?classroomId=${roomId}`, { method: "POST", body: JSON.stringify({ count: Number(count) }) })
-        setCodes(result.codes.map((row) => row.code))
-      }, tr("تم توليد أكواد القاعة", "Classroom codes generated"))
-    }}>
-      <CardHead title={tr("أكواد دخول الطلاب", "Student access codes")} icon={IconTicket} tone="yellow" sub={tr("الطالب يفعّل الكود في التطبيق فيدخل القاعة وحصصها", "Students redeem the code in the app to join the room and its classes")} />
-      <div className="card-body form">
-        <Select label={tr("القاعة", "Classroom")} value={roomId} onChange={setRoomId} options={[{ value: "", label: "—" }, ...rooms.map((row) => ({ value: row.id, label: row.title || row.id }))]} />
-        <TextField label={tr("عدد الأكواد", "How many codes")} type="number" min={1} max={100} value={count} onChange={(event) => setCount(event.target.value)} />
-        {codes.length ? (
-          <div className="stack">
-            <div className="mono" dir="ltr" style={{ display: "grid", gap: 4 }}>{codes.map((code) => <span key={code}>{code}</span>)}</div>
-            <Button variant="ghost" size="sm" onClick={() => { navigator.clipboard?.writeText(codes.join(String.fromCharCode(10))); toast.success(tr("نُسخت الأكواد", "Codes copied")) }}>{tr("نسخ الكل", "Copy all")}</Button>
-          </div>
-        ) : null}
-      </div>
-      <div className="card-foot"><span className="spacer" /><Button variant="primary" type="submit" busy={gen.busy}>{tr("توليد", "Generate")}</Button></div>
-    </Card>
+    <Screen lede={tr("ثلاث خطوات: فعّل ساعاتك، افتح قاعة، ثم وزّع أكواد الدخول على طلابك.", "Three steps: activate your hours, open a room, then hand out access codes to your students.")}
+      actions={<Button variant="primary" icon={IconPlus} onClick={() => setOpenNew(true)}>{tr("قاعة جديدة", "New classroom")}</Button>}>
+      <Card className="flow">
+        <Step n={1} done={hasHours} title={tr("فعّل باقة الساعات", "Activate your hour package")} hint={hasHours ? tr("رصيدك جاهز للحصص.", "Your balance is ready for classes.") : tr("الإدارة تعطيك كود باقة. الصقه هنا لتشحن ساعاتك.", "The administration gives you a package code. Paste it here to add hours.")}>
+          <div className="flow-balance"><IconClockHour4 size={18} aria-hidden="true" /><b className="num">{hours ?? "…"}</b> {tr("ساعة متبقية", "hours left")}</div>
+          <form className="flow-inline" onSubmit={async (event) => {
+            event.preventDefault()
+            if (!code.trim()) { toast.error(tr("الصق كود الباقة أولاً", "Paste the package code first")); return }
+            if (await redeem.run(() => api("/api/teacher/hour-packages/redeem", { method: "POST", body: JSON.stringify({ code }) }), tr("تم تفعيل باقة الساعات", "Hour package activated"))) { setCode(""); loadHours(); celebrate(event.currentTarget) }
+          }}>
+            <TextField className="ctl-code" label={tr("كود باقة الساعات", "Hour package code")} icon={IconTicket} value={code} onChange={(event) => setCode(event.target.value)} dir="ltr" placeholder="0000 0000 0000 0000" />
+            <Button variant="sky" type="submit" busy={redeem.busy}>{tr("تفعيل", "Activate")}</Button>
+          </form>
+        </Step>
+        <Step n={2} done={hasRooms} title={tr("افتح قاعة", "Open a classroom")} hint={hasRooms ? tr("قاعاتك أدناه. لكل قاعة طلابها وحصصها.", "Your rooms are below. Each has its own students and classes.") : tr("القاعة هي المكان الذي تجدول فيه حصصك وتجمع طلابك.", "A room is where you schedule classes and gather students.")} />
+        <Step n={3} done={false} title={tr("وزّع أكواد الطلاب", "Hand out student codes")} hint={tr("من بطاقة القاعة اضغط «أكواد الطلاب». الطالب يفعّل الكود بالتطبيق فيدخل القاعة.", "On a room card press “Student codes”. The student redeems it in the app to join.")} />
+      </Card>
+
+      {rooms === null ? <div className="tiles"><Card pad><Skeleton lines={3} block /></Card></div> : rooms.length === 0 ? (
+        <Card><EmptyState scene="books" title={tr("لا توجد قاعات بعد", "No classrooms yet")} hint={tr("افتح أول قاعة ثم جدول فيها حصتك.", "Open your first room, then schedule a class in it.")} action={<Button variant="primary" icon={IconPlus} onClick={() => setOpenNew(true)}>{tr("قاعة جديدة", "New classroom")}</Button>} /></Card>
+      ) : (
+        <div className="tiles">
+          {rooms.map((room) => (
+            <Card key={room.id} className="room-card">
+              <CardHead title={room.title || "—"} icon={IconChalkboard} tone="purple" sub={String(room.status ?? "")} />
+              <div className="card-foot">
+                <Button variant="primary" size="sm" icon={IconTicket} onClick={() => { setCodesFor(room); setMade([]) }}>{tr("أكواد الطلاب", "Student codes")}</Button>
+                <ButtonLink to="/sessions" variant="ghost" size="sm" icon={IconCalendarPlus}>{tr("جدولة حصة", "Schedule class")}</ButtonLink>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={openNew} onClose={() => setOpenNew(false)} title={tr("قاعة جديدة", "New classroom")} sub={tr("أعطها اسماً يعرفه طلابك", "Give it a name your students recognise")} icon={IconChalkboard} tone="purple" busy={open.busy}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!title.trim()) { toast.error(tr("اكتب اسم القاعة", "Write the room name")); return }
+          if (await open.run(() => api("/api/teacher/classrooms", { method: "POST", body: JSON.stringify({ title }) }), tr("فُتحت القاعة", "Classroom opened"))) { setTitle(""); setOpenNew(false); loadRooms(); celebrate() }
+        }}
+        footer={<><Button variant="ghost" onClick={() => setOpenNew(false)} disabled={open.busy}>{tr("إلغاء", "Cancel")}</Button><Button variant="primary" type="submit" busy={open.busy}>{tr("فتح القاعة", "Open room")}</Button></>}>
+        <div className="form">
+          {hasHours ? null : <Alert tone="wait">{tr("تحتاج باقة ساعات فعّالة لفتح قاعة. فعّلها من الخطوة الأولى.", "You need an active hour package to open a room. Activate it in step one.")}</Alert>}
+          <TextField label={tr("اسم القاعة", "Room name")} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={tr("مثال: الفيزياء للسادس العلمي", "e.g. Physics, grade 12")} />
+        </div>
+      </Dialog>
+
+      <Dialog open={codesFor !== null} onClose={() => setCodesFor(null)} title={tr("أكواد دخول الطلاب", "Student access codes")} sub={codesFor?.title ?? ""} icon={IconTicket} tone="yellow" busy={gen.busy}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!codesFor) return
+          await gen.run(async () => {
+            const result = await api<{ codes: { code: string }[] }>(`/api/teacher/codes?classroomId=${codesFor.id}`, { method: "POST", body: JSON.stringify({ count: Number(count) }) })
+            setMade(result.codes.map((row) => row.code))
+          }, tr("تم توليد الأكواد", "Codes generated"))
+        }}
+        footer={<><Button variant="ghost" onClick={() => setCodesFor(null)} disabled={gen.busy}>{tr("إغلاق", "Close")}</Button><Button variant="primary" type="submit" busy={gen.busy}>{tr("توليد", "Generate")}</Button></>}>
+        <div className="form">
+          <Alert tone="info">{tr("كل كود لطالب واحد. يفعّله بالتطبيق فيدخل القاعة وكل حصصها.", "One code per student. They redeem it in the app and get the room and all its classes.")}</Alert>
+          <TextField type="number" min={1} max={100} label={tr("كم كوداً؟", "How many codes?")} help={tr("الحد 100 في المرة", "Up to 100 at a time")} value={count} onChange={(event) => setCount(event.target.value)} />
+          {made.length ? (
+            <div className="stack">
+              <div className="code-list mono" dir="ltr">{made.map((item) => <span key={item}>{item}</span>)}</div>
+              <Button variant="ghost" size="sm" onClick={() => { navigator.clipboard?.writeText(made.join(String.fromCharCode(10))); toast.success(tr("نُسخت الأكواد", "Codes copied")) }}>{tr("نسخ الكل", "Copy all")}</Button>
+            </div>
+          ) : null}
+        </div>
+      </Dialog>
+    </Screen>
   )
 }
 
